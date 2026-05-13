@@ -8,3 +8,6 @@ services:
     environment:
       BESTELL_PASSWORD: "changeme"
       SESSION_SECRET: "replace-me"
+    volumes:
+      - ./data:/app/data
+
