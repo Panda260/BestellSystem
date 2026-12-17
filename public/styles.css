@@ -876,6 +876,8 @@ input:checked + .slider:before { transform: translateX(20px); }
 .tv-chip.waiting { background: rgba(0, 0, 0, 0.08); color: #4b5563; }
 .tv-chip.cooking { background: var(--tv-tag-oven, #f59e0b); color: #fff; }
 .tv-chip.cooking.overdue { background: #dc2626; animation: tv-blink 1s steps(2, start) infinite; }
+/* "Gleich fertig" stacks on two lines next to the emoji so it stays about as wide as "5:29" */
+.tv-chip.overdue .tv-chip-time { white-space: normal; font-size: 0.5em; line-height: 1.05; text-align: left; }
 .tv-chip.done { background: var(--tv-tag-ready, #10b981); color: #fff; }
 @keyframes tv-blink { to { opacity: 0.55; } }
 .tv-eta {
