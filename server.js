@@ -936,6 +936,15 @@ app.get("/api/orders/:id/qr", async (req, res) => {
 
 
 app.post("/api/orders", async (req, res) => {
+  try {
+    await createOrder(req, res);
+  } catch (err) {
+    console.error("Fehler beim Anlegen der Bestellung:", err);
+    if (!res.headersSent) res.status(500).json({ message: "Serverfehler beim Anlegen der Bestellung." });
+  }
+});
+
+async function createOrder(req, res) {
   const { items, customerName } = req.body;
 
   if (!customerName || typeof customerName !== 'string' || customerName.trim() === '') {
@@ -1060,7 +1069,7 @@ app.post("/api/orders", async (req, res) => {
     qrCodeDataUrl,
     order: serializeOrder(order)
   });
-});
+}
 
 
 app.post("/api/orders/:id/items/:index/toggle", async (req, res) => {

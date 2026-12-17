@@ -181,11 +181,18 @@ submitOrderBtn.addEventListener("click", async () => {
   submitOrderBtn.disabled = true;
   orderResult.textContent = "Wird gesendet...";
 
-  const response = await fetch("/api/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items, customerName: selectedName }),
-  });
+  let response;
+  try {
+    response = await fetch("/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items, customerName: selectedName }),
+    });
+  } catch (_) {
+    orderResult.textContent = "Keine Verbindung zum Server. Bitte nochmal versuchen.";
+    submitOrderBtn.disabled = false;
+    return;
+  }
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
