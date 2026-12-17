@@ -179,11 +179,17 @@ function tick() {
     const left = Number(globalEl.dataset.ready) - now;
     globalEl.textContent = fmtCountdown(left);
   }
+  let refit = false;
   listEl.querySelectorAll("[data-ends]").forEach((el) => {
     const left = Number(el.dataset.ends) - now;
     el.querySelector(".tv-chip-time").textContent = fmtCountdown(left);
-    el.classList.toggle("overdue", left <= 0);
+    // "Gleich fertig" is much wider than "0:01": refit once when a chip flips over
+    if (el.classList.contains("overdue") !== left <= 0) {
+      el.classList.toggle("overdue", left <= 0);
+      refit = true;
+    }
   });
+  if (refit) fitBoxes();
 }
 setInterval(tick, 1000);
 // ETAs and capacity shift over time — recompute every 15 s
@@ -441,7 +447,7 @@ function fitBoxes() {
     }
     if (chipsEl) {
       // Chips wrap; limit them to roughly half of the box height
-      shrinkToHeight(chipsEl, chipFont, size * 0.6);
+      shrinkToHeight(chipsEl, chipFont, size * 0.6, innerW);
     }
     const etaEl = box.querySelector(".tv-eta");
     if (etaEl) {
@@ -485,11 +491,12 @@ function shrinkToFit(el, maxFont, maxW) {
   el.style.flex = origFlex;
 }
 
-// Shrink font size until a wrapping element fits within maxH.
-function shrinkToHeight(el, maxFont, maxH) {
+// Shrink font size until a wrapping element fits within maxH
+// and no single (nowrap) child sticks out wider than maxW.
+function shrinkToHeight(el, maxFont, maxH, maxW = Infinity) {
   let fs = maxFont;
   el.style.fontSize = `${fs}rem`;
-  while (fs > 0.5 && el.scrollHeight > maxH) {
+  while (fs > 0.5 && (el.scrollHeight > maxH || el.scrollWidth > maxW)) {
     fs -= 0.05;
     el.style.fontSize = `${fs}rem`;
   }
