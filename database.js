@@ -42,6 +42,20 @@ const initDb = () => {
                                 db.run("UPDATE menu_items SET station = 'fryer', cook_minutes = 6 WHERE LOWER(name) LIKE '%brezel%'");
                             });
                         }
+                        // Vorrat für die Bring!-Einkaufsliste:
+                        // stock_target = Sollbestand, stock_current = Ist-Bestand (NULL = voll),
+                        // bring_name = Artikelname auf der Liste (NULL = Produktname),
+                        // bring_listed_* = was das System zuletzt selbst auf die Liste geschrieben hat.
+                        const stockColumns = {
+                            stock_target: "INTEGER DEFAULT NULL",
+                            stock_current: "INTEGER DEFAULT NULL",
+                            bring_name: "TEXT DEFAULT NULL",
+                            bring_listed_name: "TEXT DEFAULT NULL",
+                            bring_listed_qty: "INTEGER DEFAULT 0"
+                        };
+                        Object.entries(stockColumns).forEach(([col, type]) => {
+                            if (!columns.some(c => c.name === col)) db.run(`ALTER TABLE menu_items ADD COLUMN ${col} ${type}`);
+                        });
                     }
                 });
             });
@@ -62,6 +76,13 @@ const initDb = () => {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 createdAt TEXT NOT NULL
+            )`);
+
+            // Interne Einstellungen (nicht über /api/tv-settings erreichbar),
+            // z. B. verschlüsselte Bring-Zugangsdaten und gewählte Bring-Liste
+            db.run(`CREATE TABLE IF NOT EXISTS app_config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             )`);
 
             // TV settings table (key-value)
@@ -164,19 +185,33 @@ const getMenuItems = (onlyActive = true) => {
     });
 };
 
-const addMenuItem = (name, price, max_limit = null, category = null, cook_minutes = null, station = null) => {
+const getMenuItem = (id) => {
     return new Promise((resolve, reject) => {
-        db.run("INSERT INTO menu_items (name, price, max_limit, category, cook_minutes, station) VALUES (?, ?, ?, ?, ?, ?)", [name, price, max_limit, category, cook_minutes, station], function(err) {
+        db.get("SELECT * FROM menu_items WHERE id = ?", [id], (err, row) => {
+            if (err) reject(err);
+            else resolve(row || null);
+        });
+    });
+};
+
+const addMenuItem = (name, price, max_limit = null, category = null, cook_minutes = null, station = null, stock_target = null, bring_name = null) => {
+    return new Promise((resolve, reject) => {
+        db.run("INSERT INTO menu_items (name, price, max_limit, category, cook_minutes, station, stock_target, bring_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [name, price, max_limit, category, cook_minutes, station, stock_target, bring_name], function(err) {
             if (err) reject(err);
             else resolve(this.lastID);
         });
     });
 };
 
-const updateMenuItem = (id, name, price, active, max_limit, category, cook_minutes = null, station = null) => {
+const updateMenuItem = (id, name, price, active, max_limit, category, cook_minutes = null, station = null, stock_target = null, bring_name = null) => {
     return new Promise((resolve, reject) => {
-        db.run("UPDATE menu_items SET name = ?, price = ?, active = ?, max_limit = ?, category = ?, cook_minutes = ?, station = ? WHERE id = ?",
-            [name, price, active ? 1 : 0, max_limit, category, cook_minutes, station, id],
+        // Ohne Sollbestand wird auch kein Ist-Bestand geführt; ein gesenkter Sollbestand
+        // kappt den Ist-Bestand, damit der Nachkauf nicht negativ wird.
+        db.run(`UPDATE menu_items SET name = ?, price = ?, active = ?, max_limit = ?, category = ?, cook_minutes = ?, station = ?,
+                    stock_target = ?, bring_name = ?,
+                    stock_current = CASE WHEN ? IS NULL THEN NULL WHEN stock_current > ? THEN ? ELSE stock_current END
+                WHERE id = ?`,
+            [name, price, active ? 1 : 0, max_limit, category, cook_minutes, station, stock_target, bring_name, stock_target, stock_target, stock_target, id],
             function(err) {
                 if (err) reject(err);
                 else resolve();
@@ -195,7 +230,17 @@ const deleteMenuItem = (id) => {
     });
 };
 
+// Bestellungen nacheinander speichern: Alle Anfragen teilen sich eine SQLite-Verbindung,
+// und zwei gleichzeitige BEGIN TRANSACTION scheitern dort mit
+// "cannot start a transaction within a transaction" (zweite Bestellung -> HTTP 500).
+let saveOrderQueue = Promise.resolve();
 const saveOrder = (order) => {
+    const result = saveOrderQueue.then(() => saveOrderNow(order));
+    saveOrderQueue = result.catch(() => {});
+    return result;
+};
+
+const saveOrderNow = (order) => {
     return new Promise((resolve, reject) => {
         db.serialize(() => {
             db.run("BEGIN TRANSACTION", (beginErr) => {
@@ -225,8 +270,29 @@ const saveOrder = (order) => {
                         });
                         const limitedItems = Object.entries(quantitiesByName);
 
+                        // Ist-Bestand für die Bring!-Liste herunterzählen (NULL = bisher voll).
+                        // Bewusst nicht kritisch: Schlägt das fehl, wird nur protokolliert und
+                        // die Bestellung trotzdem gespeichert.
+                        const decrementStock = (done) => {
+                            let pending = limitedItems.length;
+                            if (pending === 0) return done();
+                            limitedItems.forEach(([name, quantity]) => {
+                                db.run(
+                                    `UPDATE menu_items SET stock_current = MAX(COALESCE(stock_current, stock_target) - ?, 0)
+                                     WHERE name = ? AND stock_target IS NOT NULL`,
+                                    [quantity, name],
+                                    (stockErr) => {
+                                        if (stockErr) console.error(`Vorrat für ${name} nicht abgezogen (Bestellung wird trotzdem gespeichert):`, stockErr.message);
+                                        pending -= 1;
+                                        if (pending === 0) done();
+                                    }
+                                );
+                            });
+                        };
+
                         const decrementNextLimit = (index) => {
                             if (index >= limitedItems.length) {
+                              decrementStock(() => {
                                 const stmt = db.prepare(`
                                     INSERT INTO lifetime_stats (item_name, qty) VALUES (?, 1)
                                     ON CONFLICT(item_name) DO UPDATE SET qty = qty + 1
@@ -242,6 +308,7 @@ const saveOrder = (order) => {
                                         else resolve();
                                     });
                                 });
+                              });
                                 return;
                             }
 
@@ -665,6 +732,113 @@ const clearHistory = () => {
     });
 };
 
+// ---- Vorrat / Bring! ----
+// Alle Produkte, die für die Bring!-Liste relevant sind: mit Sollbestand oder
+// mit einem Eintrag, den das System noch auf der Liste stehen hat.
+const getStockItems = () => {
+    return new Promise((resolve, reject) => {
+        db.all(
+            `SELECT id, name, active, stock_target, stock_current, bring_name, bring_listed_name, bring_listed_qty
+             FROM menu_items
+             WHERE stock_target IS NOT NULL OR COALESCE(bring_listed_qty, 0) > 0
+             ORDER BY name COLLATE NOCASE ASC`,
+            (err, rows) => {
+                if (err) reject(err);
+                else resolve(rows || []);
+            }
+        );
+    });
+};
+
+const setStockCurrent = (id, stock_current) => {
+    return new Promise((resolve, reject) => {
+        db.run(
+            "UPDATE menu_items SET stock_current = MIN(MAX(?, 0), stock_target) WHERE id = ? AND stock_target IS NOT NULL",
+            [stock_current, id],
+            function(err) {
+                if (err) reject(err);
+                else if (this.changes === 0) reject(new Error("Produkt ohne Sollbestand"));
+                else resolve();
+            }
+        );
+    });
+};
+
+// In Bring! als gekauft abgehakt: die Menge, die auf der Liste stand, kommt zum Ist-Bestand dazu.
+const restockFromBring = (id, qty) => {
+    return new Promise((resolve, reject) => {
+        db.run(
+            `UPDATE menu_items SET stock_current = MIN(COALESCE(stock_current, stock_target) + ?, stock_target),
+                    bring_listed_name = NULL, bring_listed_qty = 0
+             WHERE id = ? AND stock_target IS NOT NULL`,
+            [qty, id],
+            (err) => {
+                if (err) return reject(err);
+                // Produkt ohne Sollbestand: nur die Merker zurücksetzen
+                db.run("UPDATE menu_items SET bring_listed_name = NULL, bring_listed_qty = 0 WHERE id = ?", [id], (err2) => {
+                    if (err2) reject(err2);
+                    else resolve();
+                });
+            }
+        );
+    });
+};
+
+const setBringListed = (id, name, qty) => {
+    return new Promise((resolve, reject) => {
+        db.run(
+            "UPDATE menu_items SET bring_listed_name = ?, bring_listed_qty = ? WHERE id = ?",
+            [qty > 0 ? name : null, qty > 0 ? qty : 0, id],
+            (err) => {
+                if (err) reject(err);
+                else resolve();
+            }
+        );
+    });
+};
+
+// Alle Merker "steht auf der Bring-Liste" vergessen (Konto oder Liste gewechselt)
+const clearBringListed = () => {
+    return new Promise((resolve, reject) => {
+        db.run("UPDATE menu_items SET bring_listed_name = NULL, bring_listed_qty = 0", (err) => {
+            if (err) reject(err);
+            else resolve();
+        });
+    });
+};
+
+// ---- Interne Einstellungen ----
+const getConfig = (key) => {
+    return new Promise((resolve, reject) => {
+        db.get("SELECT value FROM app_config WHERE key = ?", [key], (err, row) => {
+            if (err) reject(err);
+            else resolve(row ? row.value : null);
+        });
+    });
+};
+
+const setConfig = (key, value) => {
+    return new Promise((resolve, reject) => {
+        db.run(
+            "INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, String(value)],
+            (err) => {
+                if (err) reject(err);
+                else resolve();
+            }
+        );
+    });
+};
+
+const deleteConfig = (key) => {
+    return new Promise((resolve, reject) => {
+        db.run("DELETE FROM app_config WHERE key = ?", [key], (err) => {
+            if (err) reject(err);
+            else resolve();
+        });
+    });
+};
+
 // ---- TV Settings ----
 const getTvSettings = () => {
     return new Promise((resolve, reject) => {
@@ -703,6 +877,7 @@ module.exports = {
     initDb,
     closeDb,
     getMenuItems,
+    getMenuItem,
     addMenuItem,
     updateMenuItem,
     deleteMenuItem,
@@ -730,7 +905,15 @@ module.exports = {
     resetStats,
     clearHistory,
     getTvSettings,
-    setTvSetting
+    setTvSetting,
+    getStockItems,
+    setStockCurrent,
+    restockFromBring,
+    setBringListed,
+    clearBringListed,
+    getConfig,
+    setConfig,
+    deleteConfig
 };
 
 

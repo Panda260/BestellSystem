@@ -10,6 +10,29 @@ Ein kleines Web-Bestellsystem mit Live-Updates für Kasse, Küche und Kunden.
 - Kundenstatus unter `/<bestellid>` (QR-Code wird nach dem Anlegen erzeugt).
 - Live-Updates via WebSocket (Socket.IO).
 
+## Bring!-Einkaufsliste und Vorrat
+
+- Unter **Produkte** bekommt jedes Produkt optional einen **Sollbestand** (wie viel immer
+  da sein soll) und einen **Bring-Namen** (leer = Produktname; mehrere Produkte mit
+  demselben Bring-Namen werden auf der Liste zusammengezählt).
+- Jede Bestellung zieht vom Ist-Bestand ab. Die Differenz zum Sollbestand steht als
+  „x Stück“ auf der Bring-Liste.
+- Wird der Artikel in der Bring-App abgehakt, schreibt das System die Menge wieder gut.
+  Ist-Bestand und „Aufgefüllt“ lassen sich auf der Seite **Bring** (Menü oben rechts) auch
+  von Hand setzen.
+- Der Abgleich mit Bring läuft immer im Hintergrund (kurz nach einer Bestellung und alle
+  5 Minuten). Ist Bring langsam oder nicht erreichbar, verzögert das keine Bestellung;
+  der Fehler steht dann auf der Bring-Seite.
+- Einrichtung auf der Bring-Seite: E-Mail und Passwort des Bring-Kontos eingeben. Das
+  Formular erscheint nur, solange kein Konto verbunden ist; zum Wechseln „Konto trennen“.
+  Die Zugangsdaten werden erst nach erfolgreichem Login gespeichert, AES-256-GCM-verschlüsselt
+  in der Tabelle `app_config`. Der Schlüssel wird aus `SESSION_SECRET` abgeleitet und liegt
+  nicht in der Datenbank. Wird `SESSION_SECRET` geändert, muss Bring neu eingerichtet werden.
+- Ohne verbundenes Konto wird der Vorrat trotzdem gezählt, nur nicht an Bring übertragen.
+  Hat das Konto mehrere Listen, wählst du die Liste auf der Bring-Seite.
+- Eigener kleiner Client in `bring.js` für die inoffizielle Bring-API (ohne Zusatzpaket).
+  Ändert Bring die API, kann der Abgleich ausfallen; die Bestellungen laufen weiter.
+
 ## TV-Ansicht: Entwürfe
 
 Zehn Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details in [docs/tv-designs](docs/tv-designs/).

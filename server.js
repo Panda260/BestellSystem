@@ -7,6 +7,7 @@ const crypto = require("crypto");
 const QRCode = require("qrcode");
 const { Server } = require("socket.io");
 const db = require("./database");
+const { createBringSync } = require("./bring");
 
 
 const app = express();
@@ -34,6 +35,9 @@ const SESSION_SECRET = process.env.SESSION_SECRET || "bestellsystem-secret";
 
 // Global orders Map for real-time tracking (synced with DB)
 const orders = new Map();
+
+// Bring!-Einkaufsliste: Abgleich läuft nur im Hintergrund, nie im Bestellablauf
+const bring = createBringSync({ db, onChange: () => io.emit("bring:update") });
 // Global Set to track all generated IDs, preventing collisions even after orders are picked up
 const usedOrderIds = new Set();
 
@@ -88,6 +92,7 @@ const SETTINGS_GEAR = `<button type="button" class="icon-btn" id="settings-btn" 
   <a href="/admin">Produkte</a>
   <a href="/statistik">Statistik</a>
   <a href="/namen">Namen</a>
+  <a href="/bring">Bring</a>
   <a href="/tv-einstellungen">TV-Einstellungen</a>
   <a href="/verlauf">Verlauf</a>
   <a href="/einstellungen">Einstellungen</a>
@@ -287,6 +292,10 @@ app.get("/admin", (req, res) => {
             </select>
             <label for="new-cook">Garzeit in Minuten (optional)</label>
             <input id="new-cook" type="number" min="1" step="1" />
+            <label for="new-stock">Vorrat: Sollbestand (optional, für Bring)</label>
+            <input id="new-stock" type="number" min="0" step="1" />
+            <label for="new-bring-name">Name auf der Bring-Liste (optional)</label>
+            <input id="new-bring-name" type="text" placeholder="Leer = Produktname" />
             <button type="submit">Hinzufügen</button>
           </form>
         </div>
@@ -701,10 +710,12 @@ app.get("/api/admin/menu", async (req, res) => {
 app.post("/api/admin/menu", async (req, res) => {
   if (!req.session?.isAuthenticated) return res.status(401).send();
   const { name, price, max_limit, category, cook_minutes, station } = req.body;
+  const stock_target = parseStockTarget(req.body.stock_target);
+  const bring_name = cleanBringName(req.body.bring_name);
   try {
-    const id = await db.addMenuItem(name, price, max_limit, category, cook_minutes ?? null, station || null);
+    const id = await db.addMenuItem(name, price, max_limit, category, cook_minutes ?? null, station || null, stock_target, bring_name);
     await refreshMenuCache();
-    res.status(201).json({ id, name, price, max_limit, category, cook_minutes, station, active: 1 });
+    res.status(201).json({ id, name, price, max_limit, category, cook_minutes, station, stock_target, bring_name, active: 1 });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -826,9 +837,15 @@ app.put("/api/admin/menu/:id", async (req, res) => {
   if (!req.session?.isAuthenticated) return res.status(401).send();
   const { name, price, active, max_limit, category, cook_minutes, station } = req.body;
   try {
-    await db.updateMenuItem(req.params.id, name, price, active, max_limit, category, cook_minutes ?? null, station || null);
+    // Ältere, noch offene Produktseiten schicken die Vorratsfelder nicht mit: dann unverändert lassen
+    const existing = await db.getMenuItem(req.params.id);
+    if (!existing) return res.status(404).json({ error: "Nicht gefunden" });
+    const stock_target = "stock_target" in req.body ? parseStockTarget(req.body.stock_target) : existing.stock_target;
+    const bring_name = "bring_name" in req.body ? cleanBringName(req.body.bring_name) : existing.bring_name;
+    await db.updateMenuItem(req.params.id, name, price, active, max_limit, category, cook_minutes ?? null, station || null, stock_target, bring_name);
     await refreshMenuCache();
     broadcastOrders();
+    bring.scheduleSync();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1069,6 +1086,14 @@ async function createOrder(req, res) {
     qrCodeDataUrl,
     order: serializeOrder(order)
   });
+
+  // Erst nach der Antwort und ohne await: setzt nur einen Timer, Bring läuft später im Hintergrund.
+  // Selbst wenn hier etwas schiefgeht, ist die Bestellung schon gespeichert und beantwortet.
+  try {
+    bring.scheduleSync();
+  } catch (err) {
+    console.error("Bring-Abgleich konnte nicht geplant werden:", err);
+  }
 }
 
 
@@ -1239,6 +1264,171 @@ app.delete("/api/orders/history", async (req, res) => {
 });
 
 
+// ---- Bring!-Einkaufsliste und Vorrat ----
+function parseStockTarget(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+function cleanBringName(value) {
+  const s = typeof value === "string" ? value.trim() : "";
+  return s ? s.slice(0, 100) : null;
+}
+
+app.get("/bring", (req, res) => {
+  if (!req.session?.isAuthenticated) {
+    req.session.redirectAfterLogin = "/bring";
+    res.redirect("/");
+    return;
+  }
+  const body = `
+    <div class="bring-page">
+      <section class="card hidden" id="bring-setup">
+        <h2>Bring einrichten</h2>
+        <p class="hint">Melde dich mit deinem Bring-Konto an. Die Zugangsdaten werden verschlüsselt in der Datenbank gespeichert.</p>
+        <p id="bring-setup-notice" class="bring-status error hidden"></p>
+        <form id="bring-setup-form">
+          <label for="bring-email">E-Mail</label>
+          <input id="bring-email" type="email" autocomplete="username" required />
+          <label for="bring-password">Passwort</label>
+          <input id="bring-password" type="password" autocomplete="current-password" required />
+          <button type="submit" id="bring-setup-btn">Mit Bring verbinden</button>
+          <p id="bring-setup-error" class="bring-status error hidden"></p>
+        </form>
+      </section>
+      <section class="card hidden" id="bring-connected">
+        <div class="bring-status-row">
+          <div id="bring-status" class="bring-status">Lade…</div>
+          <button type="button" id="bring-sync-btn" class="button secondary small">Jetzt abgleichen</button>
+        </div>
+        <label for="bring-list-select" class="bring-list-label hidden" id="bring-list-label">Bring-Liste</label>
+        <select id="bring-list-select" class="hidden"></select>
+        <div class="bring-account-row">
+          <span class="hint">Verbunden als <strong id="bring-account"></strong></span>
+          <button type="button" id="bring-disconnect-btn" class="button danger small">Konto trennen</button>
+        </div>
+      </section>
+      <section class="card hidden" id="bring-list-card">
+        <h2>Einkaufsliste</h2>
+        <div id="bring-purchase" class="bring-purchase"></div>
+      </section>
+      <section class="card">
+        <h2>Vorrat</h2>
+        <p class="hint">Den Sollbestand stellst du unter <a href="/admin">Produkte</a> ein. Jede Bestellung zieht vom Ist-Bestand ab, die Differenz kommt auf die Bring-Liste. Hakst du den Artikel in Bring ab, wird die Menge wieder gutgeschrieben.</p>
+        <div id="bring-stock" class="stats-table-container"></div>
+      </section>
+    </div>
+  `;
+  res.send(renderPage({ title: "Bring", body, back: "/", scripts: ["/public/bring.js"] }));
+});
+
+async function bringPayload() {
+  const products = await db.getStockItems();
+  const stock = products
+    .filter((p) => p.stock_target !== null)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      active: !!p.active,
+      bringName: bring.bringNameOf(p),
+      target: p.stock_target,
+      current: p.stock_current ?? p.stock_target,
+      need: bring.needOf(p),
+      listed: p.bring_listed_qty || 0
+    }));
+  const s = bring.state;
+  return {
+    configured: s.configured,
+    email: s.email,
+    setupError: s.setupError,
+    lastSync: s.lastSync,
+    lastError: s.lastError,
+    listUuid: s.listUuid,
+    lists: s.lists,
+    purchase: s.purchase.map((i) => ({ name: i.itemId, spec: i.specification || "" })),
+    stock
+  };
+}
+
+app.get("/api/bring", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  try {
+    const payload = await bringPayload();
+    // Beim Öffnen der Seite frisch abgleichen; das Ergebnis kommt per "bring:update"
+    if (req.query.refresh) bring.scheduleSync(0);
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/bring/sync", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  try {
+    await bring.syncNow();
+    res.json(await bringPayload());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/bring/list", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const { listUuid } = req.body || {};
+  if (!listUuid || typeof listUuid !== "string") return res.status(400).json({ error: "listUuid fehlt" });
+  try {
+    await bring.setList(listUuid);
+    res.json(await bringPayload());
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Einrichtung nur, solange noch kein Konto verbunden ist; sonst erst trennen
+app.post("/api/bring/setup", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!email || !password || email.length > 200 || password.length > 200) {
+    return res.status(400).json({ error: "E-Mail und Passwort angeben." });
+  }
+  if (bring.state.configured) return res.status(409).json({ error: "Bring ist bereits eingerichtet." });
+  try {
+    await bring.setup(email, password);
+    res.json(await bringPayload());
+  } catch (err) {
+    const status = err.status === 401 || err.status === 400 ? 400 : err.status === 409 ? 409 : 502;
+    const message = err.name === "TimeoutError" ? "Bring antwortet nicht (Zeitüberschreitung)."
+      : err.status ? err.message : "Bring nicht erreichbar (Netzwerkfehler).";
+    res.status(status).json({ error: message });
+  }
+});
+
+app.post("/api/bring/disconnect", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  try {
+    await bring.disconnect();
+    res.json(await bringPayload());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put("/api/bring/stock/:id", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const current = Number(req.body?.current);
+  if (!Number.isInteger(current) || current < 0) return res.status(400).json({ error: "Ungültiger Bestand" });
+  try {
+    await db.setStockCurrent(req.params.id, current);
+    bring.scheduleSync(0);
+    io.emit("bring:update");
+    res.json({ success: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.get("/:orderId", (req, res, next) => {
   if (!/^\d+$/.test(req.params.orderId)) {
     next();
@@ -1314,6 +1504,7 @@ server.listen(PORT, async () => {
         orders.set(o.id, o);
       }
     });
+    bring.start().catch((err) => console.error("Bring!: Start fehlgeschlagen:", err));
     console.log(`BestellSystem läuft auf http://localhost:${PORT} (Version ${APP_VERSION})`);
   } catch (err) {
     console.error("Fehler beim Starten der Datenbank:", err);
@@ -1332,6 +1523,12 @@ function shutdown(signal) {
   server.closeAllConnections();
   db.closeDb().finally(() => process.exit(0));
 }
+// Ein vergessener Fehler in einem Hintergrundjob (z. B. Bring-Abgleich) darf den Server
+// nicht beenden, sonst wären auch keine Bestellungen mehr möglich.
+process.on("unhandledRejection", (err) => {
+  console.error("Unbehandelter Fehler im Hintergrund (Server läuft weiter):", err);
+});
+
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 

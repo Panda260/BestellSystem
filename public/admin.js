@@ -70,6 +70,8 @@ function renderMenu(menu) {
                         <option value="fryer" ${item.station === 'fryer' ? 'selected' : ''}>Fritteuse</option>
                     </select>
                 </div>
+                <div><small>Vorrat (Soll):</small><input type="number" min="0" step="1" value="${item.stock_target ?? ''}" placeholder="Kein" onchange="updateItem(${item.id}, 'stock_target', this.value)" /></div>
+                <div><small>Bring-Name:</small><input type="text" value="${(item.bring_name ?? '').replace(/"/g, '&quot;')}" placeholder="${item.name.replace(/"/g, '&quot;')}" onchange="updateItem(${item.id}, 'bring_name', this.value)" /></div>
                 <div><small>Garzeit (min):</small><input type="number" min="1" step="1" value="${item.cook_minutes ?? ''}" placeholder="–" onchange="updateItem(${item.id}, 'cook_minutes', this.value)" /></div>
                 <div>
                     <small>Kategorie:</small>
@@ -122,7 +124,9 @@ async function updateItem(id, field, value) {
         max_limit: item.max_limit,
         category: item.category,
         cook_minutes: item.cook_minutes,
-        station: item.station
+        station: item.station,
+        stock_target: item.stock_target,
+        bring_name: item.bring_name
     };
 
     // Apply the change
@@ -133,6 +137,8 @@ async function updateItem(id, field, value) {
     if (field === 'category') payload.category = value === "" ? null : value;
     if (field === 'cook_minutes') payload.cook_minutes = value === "" ? null : parseInt(value);
     if (field === 'station') payload.station = value === "" ? null : value;
+    if (field === 'stock_target') payload.stock_target = value === "" ? null : parseInt(value);
+    if (field === 'bring_name') payload.bring_name = value.trim() === "" ? null : value.trim();
 
     await fetch(`/api/admin/menu/${id}`, {
         method: "PUT",
@@ -172,11 +178,13 @@ document.getElementById("add-product-form").addEventListener("submit", async (e)
     const category = document.getElementById("new-category").value || null;
     const station = document.getElementById("new-station").value || null;
     const cook_minutes = document.getElementById("new-cook").value ? parseInt(document.getElementById("new-cook").value) : null;
+    const stock_target = document.getElementById("new-stock").value ? parseInt(document.getElementById("new-stock").value) : null;
+    const bring_name = document.getElementById("new-bring-name").value.trim() || null;
 
     await fetch("/api/admin/menu", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, price, max_limit, category, station, cook_minutes })
+        body: JSON.stringify({ name, price, max_limit, category, station, cook_minutes, stock_target, bring_name })
     });
     
     e.target.reset();
