@@ -42,7 +42,7 @@ function showSaved(text) {
     announceText: "{name}, deine Bestellung {id} ist fertig.",
     announceRate: "1",
     announceVolumeDb: "0",
-    announceVoice: "de_DE-thorsten-medium"
+    announceVoice: "de_DE-thorsten-high"
   };
   const SAMPLE = { name: "Max", id: "123", produkt: "2 Brezel und Pizza Salami", produktname: "Brezel und Pizza Salami" };
   const PLACEHOLDERS = ["{name}", "{id}", "{produkt}", "{produktname}"];

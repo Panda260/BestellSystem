@@ -41,7 +41,7 @@ Die Sprache erzeugt **Piper** als eigener Container (`piper/`, deutsche Stimmen 
 
 - Der Server findet Piper über `PIPER_URL` (im mitgelieferten Compose `http://piper:5000`).
 - Piper nicht erreichbar oder `PIPER_URL` leer: Die Geräte sprechen den Text selbst mit der Browser-Stimme (Rückfall). Bestellungen bleiben davon unberührt.
-- Stimme (`thorsten-medium` ist Standard), Tempo, Lautstärke und Ansagetext stellst du in den Einstellungen ein.
+- Stimme (`thorsten-high` ist Standard, `thorsten-medium` ist schneller), Tempo, Lautstärke und Ansagetext stellst du in den Einstellungen ein.
 - Das Image `ghcr.io/panda260/bestellsystem-piper` baut GitHub Actions nur, wenn sich `piper/` ändert (ca. 300 MB, die Stimmen sind enthalten).
 - Das iPad braucht nach jedem Laden der Seite einmal eine Berührung (iOS), Auto-Sperre aus und Safari im Vordergrund.
 

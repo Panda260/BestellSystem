@@ -3,7 +3,7 @@
 const crypto = require("crypto");
 const { log: logLine } = require("./logger");
 
-const DEFAULT_VOICE = "de_DE-thorsten-medium";
+const DEFAULT_VOICE = "de_DE-thorsten-high";
 const TIMEOUT_MS = 8000;
 const BACKOFF_MS = 15000; // nach einem Fehler nicht jede Durchsage erneut warten lassen
 const CACHE_MAX = 40;

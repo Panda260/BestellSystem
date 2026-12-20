@@ -10,7 +10,7 @@ const DEFAULTS = {
   announceText: "{name}, deine Bestellung {id} ist fertig.",
   announceRate: "1",
   announceVolumeDb: "0",
-  announceVoice: "de_DE-thorsten-medium"
+  announceVoice: "de_DE-thorsten-high"
 };
 const DEVICE_KINDS = new Set(["ipad", "fire", "iphone", "android", "desktop"]);
 
