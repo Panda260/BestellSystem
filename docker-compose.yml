@@ -5,8 +5,10 @@ services:
     ports:
       - "3001:3000"
     environment:
-      BESTELL_PASSWORD: "***ENTFERNT***"
-      SESSION_SECRET: "***ENTFERNT***"
+      # Werte kommen aus der Datei .env neben dieser Datei (nicht im Repo, siehe .env.example).
+      # Fehlt ein Wert, startet der Container bewusst nicht, statt mit Standardpasswort zu laufen.
+      BESTELL_PASSWORD: ${BESTELL_PASSWORD:?BESTELL_PASSWORD in .env setzen}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET in .env setzen}
     volumes:
       - ./data:/app/data
       - .:/app

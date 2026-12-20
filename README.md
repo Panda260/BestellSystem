@@ -91,7 +91,15 @@ Standardwerte:
 - `SESSION_SECRET`: Secret für die Session-Cookies
 - `PORT`: Port (Standard 3000, wird auf 3001 gemappt)
 
-Passen Sie die Werte in `docker-compose.yml` oder per Environment-Overrides an.
+Die Werte stehen in einer Datei `.env` neben der `docker-compose.yml`. Sie ist per
+`.gitignore` und `.dockerignore` ausgeschlossen und gehört nicht ins Repo:
+
+```bash
+cp .env.example .env
+# BESTELL_PASSWORD und SESSION_SECRET eintragen, z. B. SESSION_SECRET=$(openssl rand -hex 32)
+```
+
+Fehlt ein Wert, bricht `docker compose up` mit einer Meldung ab.
 
 ### Aktualisieren (z. B. nach Node.js-Sicherheitsupdates)
 
