@@ -1,0 +1,505 @@
+// Durchsagen: Geräteregister, Countdown je Bestellung und Ansagetext.
+// Die Sprachausgabe selbst macht der Browser des iPads (Web Speech API, public/announce.js).
+// Dieses Modul darf den Bestellablauf nie stören: Fehler werden abgefangen und nur geloggt.
+const crypto = require("crypto");
+
+const DEFAULTS = {
+  soundEnabled: "1",
+  announceCountdown: "10",
+  announceText: "{name}, deine Bestellung {id} ist fertig.",
+  announceRate: "1",
+  announceVolumeDb: "0"
+};
+const DEVICE_KINDS = new Set(["ipad", "fire", "iphone", "android", "desktop"]);
+
+function cleanString(value, max) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+// Gleiche Namen zusammenzählen: ["Brezel","Brezel","Pizza Salami"] → "2 Brezel und Pizza Salami"
+function formatProducts(names) {
+  const counts = new Map();
+  (names || []).forEach((n) => {
+    const name = String(n ?? "").trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  const parts = Array.from(counts, ([name, count]) => (count > 1 ? `${count} ${name}` : name));
+  if (parts.length <= 1) return parts[0] || "";
+  return `${parts.slice(0, -1).join(", ")} und ${parts[parts.length - 1]}`;
+}
+
+// ["123"] → "123", ["123","456"] → "123 und 456", drei → "1, 2 und 3"
+function joinList(items) {
+  const parts = (items || []).filter(Boolean);
+  if (parts.length <= 1) return parts[0] || "";
+  return `${parts.slice(0, -1).join(", ")} und ${parts[parts.length - 1]}`;
+}
+
+// Platzhalter {name}, {id}/{bestellung}, {produkt}/{produkte} – Groß/Klein egal
+function renderTemplate(template, { name, id, products }) {
+  const values = {
+    name: String(name ?? "").trim(),
+    id: String(id ?? "").trim(),
+    produkt: formatProducts(products)
+  };
+  values.bestellung = values.id;
+  values.produkte = values.produkt;
+  const tpl = typeof template === "string" && template.trim() ? template : DEFAULTS.announceText;
+  return tpl
+    .replace(/\{\s*(name|id|bestellung|produkte?)\s*\}/gi, (_, key) => values[key.toLowerCase()])
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/^[\s,.;:]+/, "")
+    .trim();
+}
+
+function parseSettings(raw = {}) {
+  const countdown = Number.parseInt(raw.announceCountdown ?? DEFAULTS.announceCountdown, 10);
+  const rate = Number.parseFloat(raw.announceRate ?? DEFAULTS.announceRate);
+  const volumeDb = Number.parseFloat(raw.announceVolumeDb ?? DEFAULTS.announceVolumeDb);
+  const text = typeof raw.announceText === "string" && raw.announceText.trim() ? raw.announceText : DEFAULTS.announceText;
+  return {
+    enabled: String(raw.soundEnabled ?? DEFAULTS.soundEnabled) !== "0",
+    countdown: Number.isFinite(countdown) ? Math.min(120, Math.max(0, countdown)) : 10,
+    rate: Number.isFinite(rate) ? Math.min(1.3, Math.max(0.7, rate)) : 1,
+    volumeDb: Number.isFinite(volumeDb) ? Math.min(20, Math.max(-30, Math.round(volumeDb))) : 0,
+    text
+  };
+}
+
+function createAnnouncer({ io, db, getOrder, listOrders }) {
+  const devices = new Map(); // socket.id → { socket, deviceId, kind, label, page, audioReady, sessionId, connectedAt }
+  const sessionDebug = new Map(); // sessionID → boolean
+  const pending = new Map(); // groupKey (Person) → { timer, endsAt, orders: Map<orderId, Set<index>>, sessionId }
+
+  const log = (msg, err) => console.error(`Durchsage: ${msg}`, err || "");
+
+  async function loadSettings() {
+    try {
+      return parseSettings(await db.getTvSettings());
+    } catch (err) {
+      log("Einstellungen konnten nicht gelesen werden, nutze Standardwerte.", err);
+      return parseSettings({});
+    }
+  }
+
+  function lookupOrder(orderId) {
+    try {
+      return getOrder ? getOrder(String(orderId)) : null;
+    } catch (err) {
+      log("Bestellung konnte nicht gelesen werden.", err);
+      return null;
+    }
+  }
+
+  // ---------- Geräte ----------
+
+  function isDebug(sessionId) {
+    return !!(sessionId && sessionDebug.get(sessionId));
+  }
+
+  function getDevices() {
+    const byId = new Map();
+    for (const entry of devices.values()) {
+      let dev = byId.get(entry.deviceId);
+      if (!dev) {
+        dev = { deviceId: entry.deviceId, kind: entry.kind, label: entry.label, pages: [], audioReady: false,
+          announcer: false, debug: false, connectedSince: entry.connectedAt, _newest: entry.connectedAt };
+        byId.set(entry.deviceId, dev);
+      }
+      if (entry.connectedAt > dev._newest) {
+        // Art und Name vom zuletzt verbundenen Tab übernehmen
+        dev._newest = entry.connectedAt;
+        dev.kind = entry.kind;
+        dev.label = entry.label;
+      }
+      if (entry.connectedAt < dev.connectedSince) dev.connectedSince = entry.connectedAt;
+      if (entry.page && !dev.pages.includes(entry.page)) dev.pages.push(entry.page);
+      if (entry.audioReady) dev.audioReady = true;
+      if (isDebug(entry.sessionId)) dev.debug = true;
+    }
+    return Array.from(byId.values())
+      .map(({ _newest, connectedSince, ...dev }) => ({
+        ...dev,
+        announcer: dev.kind === "ipad",
+        connectedSince: new Date(connectedSince).toISOString()
+      }))
+      .sort((a, b) => (b.announcer - a.announcer) || a.connectedSince.localeCompare(b.connectedSince));
+  }
+
+  let devicesTimer = null;
+  function broadcastDevices() {
+    // Kurz sammeln, damit z. B. nach einem Server-Neustart nicht jedes Gerät einzeln eine Liste auslöst
+    if (devicesTimer) return;
+    devicesTimer = setTimeout(() => {
+      devicesTimer = null;
+      try {
+        io.to("devices").emit("devices:update", getDevices());
+      } catch (err) {
+        log("Geräteliste konnte nicht gesendet werden.", err);
+      }
+    }, 100);
+    devicesTimer.unref?.();
+  }
+
+  function attach(socket) {
+    const session = socket.request?.session;
+    const sessionId = socket.request?.sessionID || null;
+    if (sessionId && typeof session?.soundDebug === "boolean" && !sessionDebug.has(sessionId)) {
+      sessionDebug.set(sessionId, session.soundDebug);
+    }
+
+    socket.on("device:hello", (payload) => {
+      try {
+        if (!socket.request?.session?.isAuthenticated) return;
+        const data = payload && typeof payload === "object" ? payload : {};
+        const deviceId = cleanString(data.deviceId, 64);
+        if (!deviceId) return;
+        const kind = DEVICE_KINDS.has(data.kind) ? data.kind : "desktop";
+        const prev = devices.get(socket.id);
+        devices.set(socket.id, {
+          socket,
+          deviceId,
+          kind,
+          label: cleanString(data.label, 80) || kind,
+          page: cleanString(data.page, 200) || "/",
+          audioReady: data.audioReady === true || !!prev?.audioReady,
+          sessionId,
+          connectedAt: prev?.connectedAt || Date.now()
+        });
+        socket.join("devices");
+        broadcastDevices();
+      } catch (err) {
+        log("device:hello fehlgeschlagen.", err);
+      }
+    });
+
+    socket.on("device:audio-ready", (payload) => {
+      try {
+        const entry = devices.get(socket.id);
+        if (!entry) return;
+        const ready = !(payload && payload.audioReady === false);
+        if (entry.audioReady !== ready) {
+          entry.audioReady = ready;
+          broadcastDevices();
+        }
+      } catch (err) {
+        log("device:audio-ready fehlgeschlagen.", err);
+      }
+    });
+
+    socket.on("disconnect", () => {
+      if (devices.delete(socket.id)) broadcastDevices();
+    });
+  }
+
+  function setSessionDebug(sessionId, debug) {
+    if (!sessionId) return;
+    sessionDebug.set(sessionId, !!debug);
+    broadcastDevices();
+  }
+
+  // ---------- Abspielen ----------
+
+  // Aus mehreren Tabs eines Geräts einen wählen: freigeschaltete Sprachausgabe bevorzugt, sonst der neueste
+  function pickPerDevice(entries) {
+    const best = new Map();
+    for (const e of entries) {
+      const cur = best.get(e.deviceId);
+      if (!cur || (e.audioReady && !cur.audioReady) || (e.audioReady === cur.audioReady && e.connectedAt > cur.connectedAt)) {
+        best.set(e.deviceId, e);
+      }
+    }
+    return best;
+  }
+
+  function play(text, rate, sessionId, volumeDb = 0) {
+    const all = Array.from(devices.values());
+    const ipads = all.filter((e) => e.kind === "ipad");
+    const targets = pickPerDevice(ipads);
+    const noAnnouncer = targets.size === 0;
+    const announcerNotReady = !noAnnouncer && !ipads.some((e) => e.audioReady);
+
+    if (isDebug(sessionId)) {
+      const own = pickPerDevice(all.filter((e) => e.sessionId === sessionId));
+      for (const [deviceId, entry] of own) {
+        if (!targets.has(deviceId)) targets.set(deviceId, entry);
+      }
+    }
+
+    const payload = { text, rate, volumeDb, id: crypto.randomUUID() };
+    let played = 0;
+    for (const entry of targets.values()) {
+      try {
+        entry.socket.emit("announce:play", payload);
+        played++;
+      } catch (err) {
+        log("announce:play konnte nicht gesendet werden.", err);
+      }
+    }
+    return { played, noAnnouncer, announcerNotReady };
+  }
+
+  function emitResult(orderId, text, result) {
+    try {
+      io.to("staff").emit("announce:result", { orderId: orderId ?? null, text, ...result });
+    } catch (err) {
+      log("announce:result konnte nicht gesendet werden.", err);
+    }
+  }
+
+  async function playAnnouncement({ orderId, name, id, products, sessionId }) {
+    const settings = await loadSettings();
+    const text = renderTemplate(settings.text, { name, id, products });
+    const result = play(text, settings.rate, sessionId, settings.volumeDb);
+    emitResult(orderId, text, result);
+    return { ...result, text };
+  }
+
+  // ---------- Countdown (pro Person) ----------
+  // Hat jemand mehrere Bestellungen, läuft nur EIN Countdown für alle; am Ende kommt eine
+  // einzige Durchsage. Gruppe = Kundenname (Groß/Klein egal); ohne Namen = die Bestellung selbst.
+  // pending: groupKey → { timer, endsAt, orders: Map<orderId, Set<index>>, sessionId }
+
+  function groupKeyOf(order) {
+    const name = String(order?.customerName ?? "").trim().toLowerCase();
+    return name ? `name:${name}` : `order:${order?.id}`;
+  }
+
+  function groupOfOrder(orderId) {
+    const id = String(orderId);
+    for (const [key, entry] of pending) {
+      if (entry.orders.has(id)) return key;
+    }
+    return null;
+  }
+
+  function openItemNames(order, indices) {
+    if (!order || order.pickedUp || !Array.isArray(order.items)) return [];
+    return Array.from(indices)
+      .sort((a, b) => a - b)
+      .map((i) => order.items[i])
+      .filter((item) => item && item.done && !item.pickedUp)
+      .map((item) => item.name);
+  }
+
+  // Bestellungen einer Gruppe mit ihren noch offenen, fertigen Artikeln
+  function collectGroup(entry) {
+    const result = [];
+    for (const [orderId, indices] of entry.orders) {
+      const order = lookupOrder(orderId);
+      const products = openItemNames(order, indices);
+      if (products.length) result.push({ order, products });
+    }
+    return result;
+  }
+
+  function buildState() {
+    const out = {};
+    for (const entry of pending.values()) {
+      for (const [orderId, indices] of entry.orders) {
+        out[orderId] = { endsAt: entry.endsAt, products: openItemNames(lookupOrder(orderId), indices) };
+      }
+    }
+    return { serverNow: Date.now(), pending: out };
+  }
+
+  function emitState() {
+    try {
+      io.to("staff").emit("announce:state", buildState());
+    } catch (err) {
+      log("announce:state konnte nicht gesendet werden.", err);
+    }
+  }
+
+  function sendStateTo(socket) {
+    try {
+      socket.emit("announce:state", buildState());
+    } catch (err) {
+      log("announce:state konnte nicht gesendet werden.", err);
+    }
+  }
+
+  // Eine Durchsage für mehrere Bestellungen derselben Person
+  function playForGroup(parts, sessionId) {
+    if (!parts.length) return null;
+    const first = parts[0].order;
+    return playAnnouncement({
+      orderId: String(first.id),
+      name: first.customerName,
+      id: joinList(parts.map((p) => String(p.order.id))),
+      products: parts.flatMap((p) => p.products),
+      sessionId
+    });
+  }
+
+  async function fire(groupKey) {
+    const entry = pending.get(groupKey);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pending.delete(groupKey);
+    emitState();
+
+    const parts = collectGroup(entry);
+    if (!parts.length) return;
+    const settings = await loadSettings();
+    if (!settings.enabled) return;
+    await playForGroup(parts, entry.sessionId);
+  }
+
+  function schedule(groupKey, entry) {
+    const delay = Math.max(0, entry.endsAt - Date.now());
+    entry.timer = setTimeout(() => {
+      fire(groupKey).catch((err) => log(`Countdown für ${groupKey} fehlgeschlagen.`, err));
+    }, delay);
+    entry.timer.unref?.();
+  }
+
+  // Artikel wurde „Fertig“ gesetzt. Kehrt sofort zurück, Fehler werden nur geloggt.
+  async function itemDone(order, index, sessionId) {
+    try {
+      const orderId = String(order?.id ?? "");
+      if (!orderId) return;
+      const settings = await loadSettings();
+      if (!settings.enabled) return;
+      // Zustand nach dem Lesen der Einstellungen erneut prüfen (es kann inzwischen zurückgesetzt worden sein)
+      const current = lookupOrder(orderId) || order;
+      const item = current?.items?.[index];
+      if (!item || !item.done || item.pickedUp || current.pickedUp) return;
+
+      const key = groupKeyOf(current);
+      const existing = pending.get(key);
+      if (existing) {
+        // Countdown dieser Person läuft schon: Artikel dazunehmen, nicht verlängern
+        if (!existing.orders.has(orderId)) existing.orders.set(orderId, new Set());
+        existing.orders.get(orderId).add(index);
+        if (sessionId) existing.sessionId = sessionId;
+        emitState();
+        return;
+      }
+      const entry = {
+        timer: null,
+        endsAt: Date.now() + settings.countdown * 1000,
+        orders: new Map([[orderId, new Set([index])]]),
+        sessionId
+      };
+      pending.set(key, entry);
+      if (settings.countdown === 0) {
+        await fire(key);
+        return;
+      }
+      schedule(key, entry);
+      emitState();
+    } catch (err) {
+      log("Countdown konnte nicht gestartet werden.", err);
+    }
+  }
+
+  function removeIndex(orderId, index) {
+    try {
+      const key = groupOfOrder(orderId);
+      if (!key) return;
+      const entry = pending.get(key);
+      const indices = entry.orders.get(String(orderId));
+      indices.delete(Number(index));
+      if (!indices.size) entry.orders.delete(String(orderId));
+      if (!entry.orders.size) {
+        clearTimeout(entry.timer);
+        pending.delete(key);
+      }
+      emitState();
+    } catch (err) {
+      log("Artikel konnte nicht aus dem Countdown entfernt werden.", err);
+    }
+  }
+
+  const itemUndone = removeIndex;
+  const itemPickedUp = removeIndex;
+
+  // Bestellung ganz abgeholt oder wieder geöffnet: nur diese Bestellung aus dem Countdown nehmen
+  function dropOrder(orderId) {
+    try {
+      const key = groupOfOrder(orderId);
+      if (!key) return false;
+      const entry = pending.get(key);
+      entry.orders.delete(String(orderId));
+      if (!entry.orders.size) {
+        clearTimeout(entry.timer);
+        pending.delete(key);
+      }
+      emitState();
+      return true;
+    } catch (err) {
+      log("Bestellung konnte nicht aus dem Countdown entfernt werden.", err);
+      return false;
+    }
+  }
+
+  // Countdown antippen: die ganze Durchsage dieser Person abbrechen
+  function cancel(orderId) {
+    try {
+      const key = groupOfOrder(orderId);
+      if (!key) return false;
+      clearTimeout(pending.get(key).timer);
+      pending.delete(key);
+      emitState();
+      return true;
+    } catch (err) {
+      log("Countdown konnte nicht abgebrochen werden.", err);
+      return false;
+    }
+  }
+
+  // 🔊: Durchsage sofort, {produkt} = nur dieser Artikel. Ein laufender Countdown verliert diesen Artikel.
+  async function announceItem(order, index, sessionId) {
+    const item = order?.items?.[index];
+    removeIndex(order?.id, index);
+    return playAnnouncement({
+      orderId: String(order?.id ?? ""),
+      name: order?.customerName,
+      id: order?.id,
+      products: item ? [item.name] : [],
+      sessionId
+    });
+  }
+
+  // 🔊 im Kartenkopf: eine Durchsage für alle fertigen, noch nicht abgeholten Artikel
+  // aller Bestellungen dieser Person. Ihr laufender Countdown entfällt (sonst doppelt).
+  async function announceOrder(order, sessionId) {
+    const key = groupKeyOf(order);
+    const sameGroup = (listOrders ? listOrders() : [order])
+      .filter((o) => o && !o.pickedUp && groupKeyOf(o) === key);
+    if (!sameGroup.some((o) => String(o.id) === String(order?.id))) sameGroup.unshift(order);
+    const parts = sameGroup
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+      .map((o) => ({ order: o, products: (o.items || []).filter((i) => i && i.done && !i.pickedUp).map((i) => i.name) }))
+      .filter((p) => p.products.length);
+    if (pending.has(key)) {
+      clearTimeout(pending.get(key).timer);
+      pending.delete(key);
+      emitState();
+    }
+    return (await playForGroup(parts, sessionId)) || { played: 0, noAnnouncer: false, announcerNotReady: false, text: "" };
+  }
+
+  async function announceTest(sessionId) {
+    return playAnnouncement({ orderId: null, name: "Max", id: "123", products: ["Pizza Salami"], sessionId });
+  }
+
+  return {
+    attach,
+    getDevices,
+    setSessionDebug,
+    sendStateTo,
+    itemDone,
+    itemUndone,
+    itemPickedUp,
+    dropOrder,
+    cancel,
+    announceItem,
+    announceOrder,
+    announceTest
+  };
+}
+
+module.exports = { createAnnouncer, renderTemplate, formatProducts, parseSettings, DEFAULTS };

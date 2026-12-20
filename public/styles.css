@@ -1247,3 +1247,137 @@ input:checked + .slider:before { transform: translateX(20px); }
 .bring-item-btn.done:hover { background: var(--success-soft); color: var(--success-hover); border-color: var(--success); }
 .bring-item-btn.remove:hover { background: var(--danger-soft); color: var(--danger-hover); border-color: var(--danger); }
 .bring-item-btn:disabled { cursor: default; opacity: 0.6; }
+
+/* ---------- Durchsagen (Admin-Ansicht) ---------- */
+.order-card-header.has-announce { flex-wrap: wrap; }
+.order-card-header .announce-countdown { margin-left: auto; }
+
+/* Countdown-Pille: antippen = abbrechen */
+.announce-countdown {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 7px 14px 8px;
+  border-radius: 999px;
+  border: 2px solid var(--warn);
+  background: var(--warn-soft);
+  color: #92400e;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.announce-countdown:hover { background: #fef3c7; }
+.announce-countdown-row { display: inline-flex; align-items: center; gap: 10px; }
+.announce-countdown-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(146, 64, 14, 0.14);
+  font-size: 0.8rem;
+}
+.announce-countdown-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(146, 64, 14, 0.18);
+  overflow: hidden;
+}
+.announce-countdown-fill {
+  display: block;
+  height: 100%;
+  background: var(--warn);
+  border-radius: inherit;
+  transition: width 0.25s linear;
+}
+.announce-countdown.expired,
+.announce-countdown:disabled {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: default;
+  opacity: 1;
+}
+.announce-countdown.expired .announce-countdown-x { display: none; }
+.announce-countdown.expired .announce-countdown-bar { background: rgba(37, 99, 235, 0.2); }
+.announce-countdown.expired .announce-countdown-fill { width: 100% !important; background: var(--primary); animation: announce-pulse 0.9s ease-in-out infinite alternate; }
+
+/* 🔊-Knopf neben „Abgeholt“ */
+.announce-btn {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  gap: 0;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.2rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.announce-btn:hover { background: var(--primary-soft); border-color: var(--primary); }
+.announce-btn.busy {
+  background: var(--primary);
+  border-color: var(--primary);
+  animation: announce-wiggle 0.5s ease-in-out 2;
+}
+
+/* Rückmeldung unten */
+.announce-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 10000;
+  max-width: min(92vw, 560px);
+  padding: 14px 20px;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 16px);
+  transition: opacity 0.2s, transform 0.2s;
+  overflow-wrap: anywhere;
+}
+.announce-toast.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.announce-toast.success { background: var(--success-hover); }
+.announce-toast.warn { background: #b45309; }
+.announce-toast.error { background: var(--danger-hover); }
+
+@keyframes announce-wiggle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-14deg) scale(1.08); }
+  75% { transform: rotate(14deg) scale(1.08); }
+}
+@keyframes announce-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 600px) {
+  .announce-countdown { font-size: 0.9rem; padding: 6px 12px 7px; }
+  .announce-btn { width: 42px; height: 42px; min-height: 42px; }
+  .announce-toast { font-size: 1rem; padding: 12px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .announce-btn.busy,
+  .announce-countdown.expired .announce-countdown-fill { animation: none; }
+}
+/* Kartenkopf rechts: Countdown, 🔊 und QR nebeneinander */
+.order-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.order-card-actions .announce-countdown { margin-left: 0; }
