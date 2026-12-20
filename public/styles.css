@@ -278,6 +278,7 @@ label {
   font-size: 1rem;
 }
 input[type="text"],
+input[type="email"],
 input[type="password"],
 input[type="number"],
 input[type="search"],
@@ -1212,3 +1213,24 @@ input:checked + .slider:before { transform: translateX(20px); }
 .toggle-row input[type=checkbox]:checked::after { transform: translateX(24px); }
 .toggle-row input[type=checkbox]:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 .conn-banner.update { transform: none; opacity: 1; background: var(--primary); }
+
+/* ---- Bring-Seite ---- */
+.bring-page { max-width: 900px; margin: 0 auto; }
+.bring-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bring-status { font-weight: 600; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); flex: 1; }
+.bring-status.ok { background: var(--success-soft); color: var(--success-hover); }
+.bring-status.warn { background: var(--warn-soft); color: #92400e; }
+.bring-status.error { background: var(--danger-soft); color: var(--danger-hover); }
+.bring-list-label { display: block; margin-top: 12px; }
+.bring-list-label.hidden, #bring-list-select.hidden, #bring-sync-btn.hidden { display: none; }
+.bring-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.bring-items li { display: flex; flex-direction: column; padding: 12px 14px; border-radius: var(--radius-sm); background: #e8f5f0; border: 1px solid #c5e6da; }
+.bring-item-name { font-weight: 700; }
+.bring-item-spec { color: var(--text-muted); font-size: 0.9rem; }
+.bring-stock-table input.bring-current { width: 80px; }
+.bring-stock-table tr.needs-restock .bring-need { color: var(--danger-hover); font-weight: 800; }
+.bring-stock-table tr.inactive { opacity: 0.6; }
+.bring-alias { display: block; margin-top: 2px; font-size: 0.85rem; }
+.bring-page .card.hidden, .bring-status.hidden { display: none; }
+.bring-account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+#bring-setup-form button { margin-top: 12px; }
