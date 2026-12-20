@@ -67,6 +67,8 @@ function parseSettings(raw = {}) {
   };
 }
 
+const { log: logLine, summarizeItems } = require("./logger");
+
 function createAnnouncer({ io, db, getOrder, listOrders }) {
   const devices = new Map(); // socket.id → { socket, deviceId, kind, label, page, audioReady, sessionId, connectedAt }
   const sessionDebug = new Map(); // sessionID → boolean
@@ -157,6 +159,9 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
         if (!deviceId) return;
         const kind = DEVICE_KINDS.has(data.kind) ? data.kind : "desktop";
         const prev = devices.get(socket.id);
+        if (!prev) {
+          logLine("Gerät", `verbunden: ${cleanString(data.label, 80) || kind} (${deviceId.slice(0, 8)}) auf ${cleanString(data.page, 200) || "/"}${kind === "ipad" ? " – spielt Durchsagen" : ""}`);
+        }
         devices.set(socket.id, {
           socket,
           deviceId,
@@ -181,6 +186,7 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
         const ready = !(payload && payload.audioReady === false);
         if (entry.audioReady !== ready) {
           entry.audioReady = ready;
+          logLine("Gerät", `${entry.label} (${entry.deviceId.slice(0, 8)}): Sprachausgabe ${ready ? "freigeschaltet" : "gesperrt"}`);
           broadcastDevices();
         }
       } catch (err) {
@@ -188,14 +194,34 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
       }
     });
 
+    // Meldungen der Geräte (Stimmen, Fehler der Sprachausgabe) ins Server-Log, gedrosselt
+    let logCount = 0;
+    let logWindow = Date.now();
+    socket.on("device:log", (payload) => {
+      try {
+        const entry = devices.get(socket.id);
+        if (!entry) return;
+        if (Date.now() - logWindow > 60000) { logWindow = Date.now(); logCount = 0; }
+        if (++logCount > 30) return;
+        const msg = cleanString(payload && payload.message, 300);
+        if (msg) logLine(`Gerät ${entry.label}`, msg);
+      } catch (_) { /* nichts */ }
+    });
+
     socket.on("disconnect", () => {
-      if (devices.delete(socket.id)) broadcastDevices();
+      const entry = devices.get(socket.id);
+      if (devices.delete(socket.id)) {
+        logLine("Gerät", `getrennt: ${entry.label} (${entry.deviceId.slice(0, 8)}) von ${entry.page}`);
+        broadcastDevices();
+      }
     });
   }
 
   function setSessionDebug(sessionId, debug) {
     if (!sessionId) return;
+    const before = !!sessionDebug.get(sessionId);
     sessionDebug.set(sessionId, !!debug);
+    if (before !== !!debug) logLine("Durchsage", `Debug ${debug ? "an" : "aus"} für Sitzung ${String(sessionId).slice(0, 8)}`);
     broadcastDevices();
   }
 
@@ -229,14 +255,17 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
 
     const payload = { text, rate, volumeDb, id: crypto.randomUUID() };
     let played = 0;
+    const names = [];
     for (const entry of targets.values()) {
       try {
         entry.socket.emit("announce:play", payload);
         played++;
+        names.push(`${entry.label}${entry.kind === "ipad" ? "" : " (Debug)"}${entry.audioReady ? "" : " [nicht freigeschaltet]"}`);
       } catch (err) {
         log("announce:play konnte nicht gesendet werden.", err);
       }
     }
+    logLine("Durchsage", `„${text}“ → ${names.length ? names.join(", ") : "niemand"}${noAnnouncer ? " – kein iPad verbunden" : announcerNotReady ? " – iPad nicht freigeschaltet (einmal tippen)" : ""} (Tempo ${rate}, ${volumeDb} dB)`);
     return { played, noAnnouncer, announcerNotReady };
   }
 
@@ -260,6 +289,14 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
   // Hat jemand mehrere Bestellungen, läuft nur EIN Countdown für alle; am Ende kommt eine
   // einzige Durchsage. Gruppe = Kundenname (Groß/Klein egal); ohne Namen = die Bestellung selbst.
   // pending: groupKey → { timer, endsAt, orders: Map<orderId, Set<index>>, sessionId }
+
+  // Für das Log: Name so, wie er in der ersten Bestellung der Gruppe steht
+  function groupLabel(key) {
+    if (!key.startsWith("name:")) return `Bestellung #${key.slice(6)}`;
+    const firstId = pending.get(key)?.orders.keys().next().value;
+    const name = String(lookupOrder(firstId)?.customerName ?? key.slice(5)).trim();
+    return `„${name}“`;
+  }
 
   function groupKeyOf(order) {
     const name = String(order?.customerName ?? "").trim().toLowerCase();
@@ -336,14 +373,22 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
   async function fire(groupKey) {
     const entry = pending.get(groupKey);
     if (!entry) return;
+    const label = groupLabel(groupKey);
     clearTimeout(entry.timer);
     pending.delete(groupKey);
     emitState();
 
     const parts = collectGroup(entry);
-    if (!parts.length) return;
+    if (!parts.length) {
+      logLine("Countdown", `${label} abgelaufen – nichts mehr fertig, keine Durchsage`);
+      return;
+    }
     const settings = await loadSettings();
-    if (!settings.enabled) return;
+    if (!settings.enabled) {
+      logLine("Countdown", `${label} abgelaufen – Durchsagen sind ausgeschaltet`);
+      return;
+    }
+    logLine("Countdown", `${label} abgelaufen – ${parts.map((p) => `#${p.order.id} (${summarizeItems(p.products)})`).join(", ")}`);
     await playForGroup(parts, entry.sessionId);
   }
 
@@ -361,7 +406,10 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
       const orderId = String(order?.id ?? "");
       if (!orderId) return;
       const settings = await loadSettings();
-      if (!settings.enabled) return;
+      if (!settings.enabled) {
+        logLine("Countdown", `#${orderId} fertig – Durchsagen sind ausgeschaltet`);
+        return;
+      }
       // Zustand nach dem Lesen der Einstellungen erneut prüfen (es kann inzwischen zurückgesetzt worden sein)
       const current = lookupOrder(orderId) || order;
       const item = current?.items?.[index];
@@ -374,6 +422,7 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
         if (!existing.orders.has(orderId)) existing.orders.set(orderId, new Set());
         existing.orders.get(orderId).add(index);
         if (sessionId) existing.sessionId = sessionId;
+        logLine("Countdown", `${groupLabel(key)}: #${orderId} ${item.name} kommt dazu (noch ${Math.max(0, Math.round((existing.endsAt - Date.now()) / 1000))} s)`);
         emitState();
         return;
       }
@@ -384,6 +433,7 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
         sessionId
       };
       pending.set(key, entry);
+      logLine("Countdown", `${groupLabel(key)}: ${settings.countdown} s für #${orderId} ${item.name}`);
       if (settings.countdown === 0) {
         await fire(key);
         return;
@@ -400,12 +450,14 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
       const key = groupOfOrder(orderId);
       if (!key) return;
       const entry = pending.get(key);
+      const label = groupLabel(key);
       const indices = entry.orders.get(String(orderId));
       indices.delete(Number(index));
       if (!indices.size) entry.orders.delete(String(orderId));
       if (!entry.orders.size) {
         clearTimeout(entry.timer);
         pending.delete(key);
+        logLine("Countdown", `${label}: nichts mehr fertig – Countdown entfällt`);
       }
       emitState();
     } catch (err) {
@@ -440,8 +492,10 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
     try {
       const key = groupOfOrder(orderId);
       if (!key) return false;
+      const label = groupLabel(key);
       clearTimeout(pending.get(key).timer);
       pending.delete(key);
+      logLine("Countdown", `${label}: abgebrochen`);
       emitState();
       return true;
     } catch (err) {

@@ -8,6 +8,7 @@ const QRCode = require("qrcode");
 const { Server } = require("socket.io");
 const db = require("./database");
 const { createBringSync } = require("./bring");
+const { log: logLine, summarizeItems } = require("./logger");
 const { createAnnouncer } = require("./announcer");
 
 
@@ -1096,6 +1097,7 @@ async function createOrder(req, res) {
     return res.status(500).json({ message: "Datenbankfehler: Konnte Bestellung nicht speichern." });
   }
 
+  logLine("Bestellung", `#${id} neu: ${order.customerName || "ohne Namen"} – ${summarizeItems(order.items.map((i) => i.name))} (${order.total.toFixed(2).replace(".", ",")} €)`);
   broadcastOrders();
   updateCustomer(order);
 
@@ -1132,6 +1134,7 @@ app.post("/api/orders/:id/items/:index/toggle", async (req, res) => {
   order.items[index].done = !order.items[index].done;
   const nowDone = order.items[index].done;
   order.completed = order.items.every((item) => item.done);
+  logLine("Bestellung", `#${order.id} ${order.items[index].name} → ${nowDone ? "fertig" : "wieder offen"}${order.completed ? " (Bestellung komplett fertig)" : ""}`);
 
   if (order.completed) {
     order.completedAt = new Date().toISOString();
@@ -1160,6 +1163,7 @@ app.post("/api/orders/:id/toggle-oven", async (req, res) => {
     return;
   }
   order.inOven = !order.inOven;
+  logLine("Bestellung", `#${order.id} → ${order.inOven ? "im Ofen" : "aus dem Ofen"}`);
 
   await db.updateOrderOven(order.id, order.inOven);
   broadcastOrders();
@@ -1181,6 +1185,7 @@ app.post("/api/orders/:id/items/:index/toggle-oven", async (req, res) => {
     return;
   }
   order.items[index].inOven = !order.items[index].inOven;
+  logLine("Bestellung", `#${order.id} ${order.items[index].name} → ${order.items[index].inOven ? "im Ofen" : "aus dem Ofen"}`);
   // Start time for the TV countdown
   order.items[index].ovenStartedAt = order.items[index].inOven ? new Date().toISOString() : null;
 
@@ -1205,9 +1210,11 @@ app.post("/api/orders/:id/items/:index/pickup", async (req, res) => {
   }
   
   order.items[index].pickedUp = true;
+  logLine("Bestellung", `#${order.id} ${order.items[index].name} abgeholt`);
   
   // Wenn alle Items abgeholt wurden, ist die gesamte Bestellung abgeholt
   if (order.items.every(item => item.pickedUp)) {
+    logLine("Bestellung", `#${order.id} komplett abgeholt`);
     order.pickedUp = true;
     order.pickedUpAt = new Date().toISOString();
     await db.updateOrderPickedUp(order.id, order.pickedUp, order.pickedUpAt);
@@ -1233,6 +1240,7 @@ app.post("/api/orders/:id/pickup", async (req, res) => {
   }
   order.pickedUp = true;
   order.pickedUpAt = new Date().toISOString();
+  logLine("Bestellung", `#${order.id} komplett abgeholt`);
 
   await db.updateOrderPickedUp(order.id, order.pickedUp, order.pickedUpAt);
   announcer.dropOrder(order.id);
@@ -1266,6 +1274,7 @@ app.post("/api/orders/:id/reopen", async (req, res) => {
   order.pickedUpAt = null;
   order.completed = false;
   order.completedAt = null;
+  logLine("Bestellung", `#${order.id} wieder geöffnet`);
 
   await db.updateOrderItems(order.id, order.items, false, null);
   await db.updateOrderPickedUp(order.id, false, null);

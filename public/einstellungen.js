@@ -364,7 +364,10 @@ function showSaved(text) {
   els.local.addEventListener("click", () => {
     const api = window.bsAnnounce;
     const ok = api && typeof api.speak === "function" && api.speak(previewText(), clampRate(els.rate.value), clampVolume(els.volume.value));
-    if (ok) setResult("Spiele Vorschau auf diesem Gerät ab …", "ok");
+    const voices = api && typeof api.voiceInfo === "function" ? api.voiceInfo() : null;
+    if (ok && voices && voices.total === 0) {
+      setResult("Dieser Browser hat keine Stimmen installiert und bleibt stumm. Unter Linux fehlt meist speech-dispatcher; das iPad hat Stimmen.", "error");
+    } else if (ok) setResult(`Spiele Vorschau auf diesem Gerät ab … (${voices && voices.chosen ? voices.chosen : "Standardstimme"})`, "ok");
     else setResult("Dieser Browser unterstützt keine Sprachausgabe.", "error");
   });
 
