@@ -1223,7 +1223,7 @@ input:checked + .slider:before { transform: translateX(20px); }
 .bring-status.error { background: var(--danger-soft); color: var(--danger-hover); }
 .bring-list-label { display: block; margin-top: 12px; }
 .bring-list-label.hidden, #bring-list-select.hidden, #bring-sync-btn.hidden { display: none; }
-.bring-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.bring-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .bring-items li { display: flex; flex-direction: column; padding: 12px 14px; border-radius: var(--radius-sm); background: #e8f5f0; border: 1px solid #c5e6da; }
 .bring-item-name { font-weight: 700; }
 .bring-item-spec { color: var(--text-muted); font-size: 0.9rem; }
@@ -1234,3 +1234,16 @@ input:checked + .slider:before { transform: translateX(20px); }
 .bring-page .card.hidden, .bring-status.hidden { display: none; }
 .bring-account-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 #bring-setup-form button { margin-top: 12px; }
+.bring-add-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; margin-bottom: 14px; }
+.bring-add-form input { flex: 1 1 180px; margin: 0; padding: 12px 14px; font-size: 1.05rem; }
+.bring-add-form button { flex: 0 0 auto; }
+.bring-items li { justify-content: space-between; gap: 8px; }
+.bring-items li.managed { background: #eef3ff; border-color: #cfdcfb; }
+.bring-items li.busy { opacity: 0.5; }
+.bring-item-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: break-word; }
+.bring-item-tag { align-self: flex-start; margin-top: 4px; font-size: 0.75rem; font-weight: 700; color: var(--primary); }
+.bring-item-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.bring-item-btn { width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; font-size: 1rem; line-height: 1; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+.bring-item-btn.done:hover { background: var(--success-soft); color: var(--success-hover); border-color: var(--success); }
+.bring-item-btn.remove:hover { background: var(--danger-soft); color: var(--danger-hover); border-color: var(--danger); }
+.bring-item-btn:disabled { cursor: default; opacity: 0.6; }

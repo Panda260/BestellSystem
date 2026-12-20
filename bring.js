@@ -377,7 +377,32 @@ function createBringSync({ db, onChange = () => {} }) {
     return state;
   }
 
-  return { state, scheduleSync, syncNow, start, setup, disconnect, setList, needOf, bringNameOf, specFor };
+  // Einträge von Hand über die Bring-Seite ändern. Danach immer ein Abgleich:
+  // Abhaken eines Vorrat-Artikels schreibt so sofort die Menge gut.
+  const ITEM_OPERATIONS = { add: "TO_PURCHASE", complete: "TO_RECENTLY", remove: "REMOVE" };
+
+  async function changeItem(action, name, spec = "") {
+    const operation = ITEM_OPERATIONS[action];
+    if (!operation) throw new BringError("Unbekannte Aktion.", 400);
+    const c = client;
+    if (!c) throw new BringError("Bring ist nicht eingerichtet.", 400);
+    const listUuid = await currentListUuid(c);
+    const list = await c.getList(listUuid);
+    const existing = list.purchase.find((i) => i.itemId === name);
+    if (action !== "add" && !existing) {
+      throw new BringError("Der Artikel steht nicht mehr auf der Liste.", 404);
+    }
+    await c.batchUpdate(listUuid, [{
+      itemId: name,
+      spec: action === "add" ? spec : existing.specification || "",
+      uuid: existing?.uuid,
+      operation
+    }]);
+    await syncNow();
+    return state;
+  }
+
+  return { state, scheduleSync, syncNow, start, setup, disconnect, setList, changeItem, needOf, bringNameOf, specFor };
 }
 
 module.exports = { createBringSync, BringClient, BringError };
