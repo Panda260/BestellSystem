@@ -33,6 +33,31 @@ Ein kleines Web-Bestellsystem mit Live-Updates für Kasse, Küche und Kunden.
 - Eigener kleiner Client in `bring.js` für die inoffizielle Bring-API (ohne Zusatzpaket).
   Ändert Bring die API, kann der Abgleich ausfallen; die Bestellungen laufen weiter.
 
+## Durchsagen mit Piper
+
+Wird eine Bestellung fertig, erscheint in der Admin-Ansicht ein Countdown und danach eine Durchsage über das iPad (Einstellungen → „Sound & Durchsagen“).
+
+Die Sprache erzeugt **Piper** als eigener Container (`piper/`, deutsche Stimmen im Image). Der Server schickt den Text dorthin, bekommt eine WAV-Datei und die Geräte spielen sie nur noch ab. Dadurch klingt es überall gleich, es braucht keine Stimmen im Browser, und die Lautstärke geht auch über 0 dB (Web Audio mit Begrenzer).
+
+- Der Server findet Piper über `PIPER_URL` (im mitgelieferten Compose `http://piper:5000`).
+- Piper nicht erreichbar oder `PIPER_URL` leer: Die Geräte sprechen den Text selbst mit der Browser-Stimme (Rückfall). Bestellungen bleiben davon unberührt.
+- Stimme (`thorsten-medium` ist Standard), Tempo, Lautstärke und Ansagetext stellst du in den Einstellungen ein.
+- Das Image `ghcr.io/panda260/bestellsystem-piper` baut GitHub Actions nur, wenn sich `piper/` ändert (ca. 300 MB, die Stimmen sind enthalten).
+- Das iPad braucht nach jedem Laden der Seite einmal eine Berührung (iOS), Auto-Sperre aus und Safari im Vordergrund.
+
+Dienst neben das BestellSystem in die Compose-Datei, z. B.:
+
+```yaml
+services:
+  bestellsystem:
+    # ... wie bisher ...
+    environment:
+      PIPER_URL: http://piper:5000
+  piper:
+    image: ghcr.io/panda260/bestellsystem-piper:latest
+    restart: always
+```
+
 ## TV-Ansicht: Entwürfe
 
 Zehn Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details in [docs/tv-designs](docs/tv-designs/).

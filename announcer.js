@@ -1,5 +1,6 @@
 // Durchsagen: Geräteregister, Countdown je Bestellung und Ansagetext.
-// Die Sprachausgabe selbst macht der Browser des iPads (Web Speech API, public/announce.js).
+// Das Audio erzeugt Piper (piper.js); die Geräte spielen es nur ab (public/announce.js).
+// Ist Piper nicht erreichbar, sprechen sie den Text mit der Browser-Stimme (Web Speech API).
 // Dieses Modul darf den Bestellablauf nie stören: Fehler werden abgefangen und nur geloggt.
 const crypto = require("crypto");
 
@@ -8,7 +9,8 @@ const DEFAULTS = {
   announceCountdown: "10",
   announceText: "{name}, deine Bestellung {id} ist fertig.",
   announceRate: "1",
-  announceVolumeDb: "0"
+  announceVolumeDb: "0",
+  announceVoice: "de_DE-thorsten-medium"
 };
 const DEVICE_KINDS = new Set(["ipad", "fire", "iphone", "android", "desktop"]);
 
@@ -63,18 +65,31 @@ function parseSettings(raw = {}) {
     countdown: Number.isFinite(countdown) ? Math.min(120, Math.max(0, countdown)) : 10,
     rate: Number.isFinite(rate) ? Math.min(1.3, Math.max(0.7, rate)) : 1,
     volumeDb: Number.isFinite(volumeDb) ? Math.min(20, Math.max(-30, Math.round(volumeDb))) : 0,
+    voice: /^[\w.-]{1,80}$/.test(String(raw.announceVoice ?? "")) ? String(raw.announceVoice) : DEFAULTS.announceVoice,
     text
   };
 }
 
 const { log: logLine, summarizeItems } = require("./logger");
 
-function createAnnouncer({ io, db, getOrder, listOrders }) {
+function createAnnouncer({ io, db, getOrder, listOrders, tts }) {
   const devices = new Map(); // socket.id → { socket, deviceId, kind, label, page, audioReady, sessionId, connectedAt }
   const sessionDebug = new Map(); // sessionID → boolean
   const pending = new Map(); // groupKey (Person) → { timer, endsAt, orders: Map<orderId, Set<index>>, sessionId }
 
   const log = (msg, err) => console.error(`Durchsage: ${msg}`, err || "");
+
+  // Erzeugte Audiodateien, kurz aufbewahrt, bis die Geräte sie abgeholt haben
+  const audioStore = new Map(); // id → { buffer, expires }
+  function storeAudio(id, buffer) {
+    const now = Date.now();
+    for (const [key, entry] of audioStore) if (entry.expires < now) audioStore.delete(key);
+    audioStore.set(id, { buffer, expires: now + 5 * 60 * 1000 });
+  }
+  function getAudio(id) {
+    const entry = audioStore.get(String(id));
+    return entry && entry.expires > Date.now() ? entry.buffer : null;
+  }
 
   async function loadSettings() {
     try {
@@ -239,7 +254,7 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
     return best;
   }
 
-  function play(text, rate, sessionId, volumeDb = 0) {
+  async function play(text, rate, sessionId, volumeDb = 0, voice = DEFAULTS.announceVoice) {
     const all = Array.from(devices.values());
     const ipads = all.filter((e) => e.kind === "ipad");
     const targets = pickPerDevice(ipads);
@@ -254,6 +269,19 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
     }
 
     const payload = { text, rate, volumeDb, id: crypto.randomUUID() };
+    let engine = "browser";
+    let synthInfo = "";
+    if (targets.size && tts && tts.configured) {
+      try {
+        const out = await tts.synth(text, { voice, rate });
+        storeAudio(payload.id, out.buffer);
+        payload.audioUrl = `/api/announce/audio/${payload.id}`;
+        engine = "piper";
+        synthInfo = out.cached ? `Piper ${voice}, aus dem Zwischenspeicher` : `Piper ${voice}, ${out.ms} ms`;
+      } catch (err) {
+        synthInfo = `Piper fehlgeschlagen (${err.message}) → Browser-Stimme`;
+      }
+    }
     let played = 0;
     const names = [];
     for (const entry of targets.values()) {
@@ -265,8 +293,8 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
         log("announce:play konnte nicht gesendet werden.", err);
       }
     }
-    logLine("Durchsage", `„${text}“ → ${names.length ? names.join(", ") : "niemand"}${noAnnouncer ? " – kein iPad verbunden" : announcerNotReady ? " – iPad nicht freigeschaltet (einmal tippen)" : ""} (Tempo ${rate}, ${volumeDb} dB)`);
-    return { played, noAnnouncer, announcerNotReady };
+    logLine("Durchsage", `„${text}“ → ${names.length ? names.join(", ") : "niemand"}${noAnnouncer ? " – kein iPad verbunden" : announcerNotReady ? " – iPad nicht freigeschaltet (einmal tippen)" : ""} (Tempo ${rate}, ${volumeDb} dB${synthInfo ? `, ${synthInfo}` : ""})`);
+    return { played, noAnnouncer, announcerNotReady, engine };
   }
 
   function emitResult(orderId, text, result) {
@@ -280,7 +308,7 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
   async function playAnnouncement({ orderId, name, id, products, sessionId }) {
     const settings = await loadSettings();
     const text = renderTemplate(settings.text, { name, id, products });
-    const result = play(text, settings.rate, sessionId, settings.volumeDb);
+    const result = await play(text, settings.rate, sessionId, settings.volumeDb, settings.voice);
     emitResult(orderId, text, result);
     return { ...result, text };
   }
@@ -552,6 +580,8 @@ function createAnnouncer({ io, db, getOrder, listOrders }) {
     cancel,
     announceItem,
     announceOrder,
+    getAudio,
+    parseSettings: loadSettings,
     announceTest
   };
 }
