@@ -121,7 +121,7 @@ function renderOrders(orders) {
       const countdownHtml = announceCountdownHtml(order.id);
       // 🔊 nur, wenn mindestens ein Artikel fertig und noch nicht abgeholt ist
       const hasReady = order.items.some((i) => i.done && !i.pickedUp);
-      const speakerHtml = hasReady
+      const speakerHtml = soundEnabled && hasReady
         ? `<button class="announce-btn" data-order="${escapeHtml(order.id)}" aria-label="Durchsage abspielen" title="Durchsage abspielen">🔊</button>`
         : "";
       return `
@@ -134,7 +134,7 @@ function renderOrders(orders) {
           <div class="order-card-actions">
             ${countdownHtml}
             ${speakerHtml}
-            <button class="qr-small-btn" onclick="showQR('${order.id}')" aria-label="QR-Code">QR</button>
+            ${soundEnabled ? `<button class="qr-small-btn" onclick="showQR('${order.id}')" aria-label="QR-Code">QR</button>` : ""}
           </div>
         </div>
 
@@ -187,6 +187,25 @@ window.pickupItem = async (orderId, index) => {
 };
 
 // ---- Durchsagen (Countdown, 🔊-Knopf, Rückmeldung) ----
+// Durchsagen aus (Einstellungen): dann sind 🔊 und QR-Knopf ausgeblendet
+let soundEnabled = true;
+
+async function loadSoundEnabled() {
+  try {
+    const res = await fetch("/api/tv-settings", { cache: "no-store" });
+    if (!res.ok) return;
+    const settings = await res.json();
+    const next = String(settings.soundEnabled ?? "1") !== "0";
+    if (next !== soundEnabled) {
+      soundEnabled = next;
+      renderOrders(allOrders);
+    }
+  } catch (_) { /* Zustand bleibt */ }
+}
+loadSoundEnabled();
+socket.on("tv-settings:update", loadSoundEnabled);
+socket.on("connect", loadSoundEnabled);
+
 // Map orderId → { endsAt (lokale Uhr), total (ms), products }
 const announcePending = new Map();
 let announceClockOffset = 0; // serverNow − Date.now()
