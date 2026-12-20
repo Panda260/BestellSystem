@@ -1,0 +1,203 @@
+/* ============================================================
+   Durchsagen: Freischalt-Banner, Text-Einblendung, Sound-Einstellungen
+   (nutzt die Variablen aus styles.css)
+   ============================================================ */
+
+/* ---------- Banner „Für Durchsagen einmal tippen“ ---------- */
+.announce-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 9000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  min-height: 64px;
+  padding: 16px 28px;
+  border: none;
+  border-radius: 999px;
+  background: var(--warn, #f59e0b);
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 800;
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(16, 24, 40, 0.12));
+  cursor: pointer;
+  animation: announce-pulse 1.6s ease-in-out infinite;
+}
+.announce-banner:hover { background: #d97706; }
+.announce-banner:active { transform: translateX(-50%) scale(0.98); }
+.announce-banner.hidden { display: none; }
+@keyframes announce-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55), var(--shadow-lg, 0 12px 32px rgba(16, 24, 40, 0.12)); }
+  50% { box-shadow: 0 0 0 12px rgba(245, 158, 11, 0), var(--shadow-lg, 0 12px 32px rgba(16, 24, 40, 0.12)); }
+}
+
+/* ---------- Einblendung des gesprochenen Texts ---------- */
+.announce-caption {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--topbar-h, 64px) + 12px);
+  z-index: 8900;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 14px 22px;
+  border-radius: var(--radius, 16px);
+  background: var(--primary, #2563eb);
+  color: var(--primary-contrast, #fff);
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(16, 24, 40, 0.12));
+  opacity: 0;
+  transform: translate(-50%, -12px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.announce-caption.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+/* ---------- Einstellungen: Sound & Durchsagen ---------- */
+#sound-settings { margin-top: 32px; }
+.sound-field {
+  padding: 16px;
+  margin: 12px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.sound-field > label,
+.sound-field-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+.sound-field .hint { margin: 6px 0 0; font-size: 0.9rem; }
+.sound-field textarea {
+  min-height: 96px;
+  resize: vertical;
+  margin-bottom: 10px;
+  font-size: 1.1rem;
+}
+.sound-number {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sound-number input[type=number] {
+  width: 120px;
+  margin: 0;
+  padding: 12px 14px;
+  text-align: center;
+}
+
+.sound-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+button.sound-chip {
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+button.sound-chip:hover { background: var(--primary); color: var(--primary-contrast); }
+.sound-chip-hint { font-size: 0.85rem; color: var(--text-muted); margin: 0 0 8px; }
+
+.sound-preview {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border-left: 4px solid var(--primary);
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sound-preview-label { font-size: 0.85rem; color: var(--text-muted); font-weight: 700; margin: 0 0 4px; }
+.sound-warning { color: var(--danger); font-weight: 700; }
+
+.sound-rate { display: flex; align-items: center; gap: 14px; }
+.sound-rate input[type=range] {
+  flex: 1;
+  height: 36px;
+  accent-color: var(--primary);
+}
+.sound-rate output {
+  min-width: 56px;
+  text-align: right;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.sound-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
+.sound-actions .button { flex: 1 1 220px; }
+.sound-result {
+  min-height: 1.4em;
+  margin: 6px 0 0;
+  font-weight: 700;
+}
+.sound-result.ok { color: var(--success-hover); }
+.sound-result.warn { color: #b45309; }
+.sound-result.error { color: var(--danger); }
+
+.sound-saved { transition: opacity 0.3s ease; }
+
+/* Geräteliste */
+.sound-devices-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+}
+.sound-devices-head h3 { margin: 0; font-size: 1.15rem; font-weight: 800; }
+.sound-devices { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.sound-device {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.sound-device.is-announcer { border-color: var(--success); background: var(--success-soft); }
+.sound-device.is-announcer.not-ready { border-color: var(--warn); background: var(--warn-soft); }
+.sound-device-name { font-weight: 800; font-size: 1.05rem; }
+.sound-device-meta { font-size: 0.9rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.sound-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.sound-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+}
+.sound-badge.play { background: var(--success); color: #fff; border-color: var(--success); }
+.sound-badge.wait { background: var(--warn); color: #fff; border-color: var(--warn); }
+.sound-badge.debug { background: #7c3aed; color: #fff; border-color: #7c3aed; }
+.sound-badge.self { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+.sound-notice {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+  color: #92400e;
+  font-weight: 700;
+}
+.sound-notice.hidden, .sound-hidden { display: none; }

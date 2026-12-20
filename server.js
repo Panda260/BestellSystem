@@ -8,6 +8,7 @@ const QRCode = require("qrcode");
 const { Server } = require("socket.io");
 const db = require("./database");
 const { createBringSync } = require("./bring");
+const { createAnnouncer } = require("./announcer");
 
 
 const app = express();
@@ -43,13 +44,22 @@ const usedOrderIds = new Set();
 
 
 app.use(express.json());
-app.use(
-  session({
-    secret: SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false
-  })
-);
+// Dieselbe Sitzung auch für Socket.IO (Durchsagen: angemeldete Geräte, Debug je Sitzung)
+const sessionMiddleware = session({
+  secret: SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false
+});
+app.use(sessionMiddleware);
+io.engine.use(sessionMiddleware);
+
+// Durchsagen: Countdown nach „Fertig“, Ausgabe über das iPad (siehe announcer.js)
+const announcer = createAnnouncer({
+  io,
+  db,
+  getOrder: (id) => orders.get(id),
+  listOrders: () => Array.from(orders.values())
+});
 
 app.use("/public", express.static(path.join(__dirname, "public")));
 
@@ -68,6 +78,7 @@ function renderPage({ title, body, scripts = [], back = null, actions = "", cent
   <meta name="app-version" content="${APP_VERSION}" />
   <title>${title}</title>
   <link rel="stylesheet" href="${withVersion("/public/styles.css")}" />
+  <link rel="stylesheet" href="${withVersion("/public/announce.css")}" />
 </head>
 <body class="${bodyClass}">
   <header class="topbar${center ? " has-center" : ""}">
@@ -81,6 +92,7 @@ function renderPage({ title, body, scripts = [], back = null, actions = "", cent
   </main>
   <script src="/socket.io/socket.io.js"></script>
   <script src="${withVersion("/public/connection.js")}"></script>
+  <script src="${withVersion("/public/announce.js")}"></script>
   ${scripts.map((src) => `<script src="${withVersion(src)}"></script>`).join("\n")}
 </body>
 </html>`;
@@ -183,6 +195,12 @@ function updateCustomer(order) {
   io.to(`order:${order.id}`).emit("order:update", serializeOrder(order));
 }
 
+// Durchsagen-Debug gilt nur bis zur nächsten Anmeldung
+function resetSoundDebug(req) {
+  req.session.soundDebug = false;
+  announcer.setSessionDebug(req.sessionID, false);
+}
+
 app.get("/", (req, res) => {
   if (!req.session?.isAuthenticated) {
     const body = `
@@ -226,6 +244,7 @@ app.post("/enter", express.urlencoded({ extended: true }), (req, res) => {
   const value = (req.body.value || "").trim();
   if (value === ORDER_PASSWORD) {
     req.session.isAuthenticated = true;
+    resetSoundDebug(req);
     res.redirect(req.session.redirectAfterLogin || "/");
     delete req.session.redirectAfterLogin;
     return;
@@ -442,6 +461,7 @@ app.get("/einstellungen", async (req, res) => {
       </label>
       <p id="settings-saved" class="hint" style="opacity:0;">Gespeichert!</p>
     </div>
+    <div id="sound-settings" class="tv-settings"></div>
   `;
   res.send(renderPage({
     title: "Einstellungen",
@@ -639,6 +659,7 @@ app.post("/bestellen/login", express.urlencoded({ extended: true }), (req, res) 
   const { password } = req.body;
   if (password === ORDER_PASSWORD) {
     req.session.isAuthenticated = true;
+    resetSoundDebug(req);
     res.redirect(req.session.redirectAfterLogin || "/");
     delete req.session.redirectAfterLogin;
     return;
@@ -1109,6 +1130,7 @@ app.post("/api/orders/:id/items/:index/toggle", async (req, res) => {
     return;
   }
   order.items[index].done = !order.items[index].done;
+  const nowDone = order.items[index].done;
   order.completed = order.items.every((item) => item.done);
 
   if (order.completed) {
@@ -1120,6 +1142,13 @@ app.post("/api/orders/:id/items/:index/toggle", async (req, res) => {
   await db.updateOrderItems(order.id, order.items, order.completed, order.completedAt);
   broadcastOrders();
   updateCustomer(order);
+
+  // Durchsage: läuft im Hintergrund, die Bestellung wartet nicht darauf
+  if (nowDone) {
+    announcer.itemDone(order, index, req.sessionID).catch((err) => console.error("Durchsage:", err));
+  } else {
+    announcer.itemUndone(order.id, index);
+  }
 
   res.json(serializeOrder(order));
 });
@@ -1185,7 +1214,10 @@ app.post("/api/orders/:id/items/:index/pickup", async (req, res) => {
   }
   
   await db.updateOrderItems(order.id, order.items, order.completed, order.completedAt);
-  
+
+  if (order.pickedUp) announcer.dropOrder(order.id);
+  else announcer.itemPickedUp(order.id, index);
+
   broadcastOrders();
   updateCustomer(order);
 
@@ -1203,6 +1235,7 @@ app.post("/api/orders/:id/pickup", async (req, res) => {
   order.pickedUpAt = new Date().toISOString();
 
   await db.updateOrderPickedUp(order.id, order.pickedUp, order.pickedUpAt);
+  announcer.dropOrder(order.id);
   broadcastOrders();
   updateCustomer(order);
 
@@ -1236,10 +1269,78 @@ app.post("/api/orders/:id/reopen", async (req, res) => {
 
   await db.updateOrderItems(order.id, order.items, false, null);
   await db.updateOrderPickedUp(order.id, false, null);
+  announcer.dropOrder(order.id);
   broadcastOrders();
   updateCustomer(order);
 
   res.json(serializeOrder(order));
+});
+
+// ---------- Durchsagen ----------
+
+app.post("/api/orders/:id/announce/cancel", (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  announcer.cancel(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/orders/:id/announce", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const order = orders.get(req.params.id);
+  if (!order) return res.status(404).json({ message: "Nicht gefunden" });
+  if (!order.items.some((i) => i.done && !i.pickedUp)) {
+    return res.status(409).json({ message: "Keine fertigen Artikel" });
+  }
+  try {
+    res.json(await announcer.announceOrder(order, req.sessionID));
+  } catch (err) {
+    console.error("Durchsage fehlgeschlagen:", err);
+    res.status(500).json({ message: "Durchsage fehlgeschlagen" });
+  }
+});
+
+app.post("/api/orders/:id/items/:index/announce", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const order = orders.get(req.params.id);
+  if (!order) return res.status(404).json({ message: "Nicht gefunden" });
+  const index = Number(req.params.index);
+  if (!Number.isInteger(index) || index < 0 || index >= order.items.length) {
+    return res.status(400).json({ message: "Ungültiger Index" });
+  }
+  try {
+    res.json(await announcer.announceItem(order, index, req.sessionID));
+  } catch (err) {
+    console.error("Durchsage fehlgeschlagen:", err);
+    res.status(500).json({ message: "Durchsage fehlgeschlagen" });
+  }
+});
+
+app.post("/api/announce/test", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  try {
+    res.json(await announcer.announceTest(req.sessionID));
+  } catch (err) {
+    console.error("Testdurchsage fehlgeschlagen:", err);
+    res.status(500).json({ message: "Testdurchsage fehlgeschlagen" });
+  }
+});
+
+app.get("/api/announce/devices", (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  res.json(announcer.getDevices());
+});
+
+app.get("/api/session/sound-debug", (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  res.json({ debug: !!req.session.soundDebug });
+});
+
+app.post("/api/session/sound-debug", (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const debug = !!req.body?.debug;
+  req.session.soundDebug = debug;
+  announcer.setSessionDebug(req.sessionID, debug);
+  res.json({ debug });
 });
 
 app.get("/api/orders/history/today", async (req, res) => {
@@ -1493,7 +1594,8 @@ app.use((req, res) => {
 io.on("connection", (socket) => {
   // Seiten vergleichen das mit ihrer eigenen Version und laden nach einem Update neu
   socket.emit("app:version", APP_VERSION);
-  socket.on("join", ({ role, orderId }) => {
+  announcer.attach(socket);
+  socket.on("join", ({ role, orderId } = {}) => {
     if (role === "kitchen") {
       socket.join("kitchen");
       broadcastOrders();
@@ -1502,6 +1604,7 @@ io.on("connection", (socket) => {
     if (role === "staff") {
       socket.join("staff");
       broadcastOrders();
+      announcer.sendStateTo(socket);
       return;
     }
     if (role === "tv") {
