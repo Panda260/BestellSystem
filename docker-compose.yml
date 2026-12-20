@@ -9,7 +9,15 @@ services:
       # Fehlt ein Wert, startet der Container bewusst nicht, statt mit Standardpasswort zu laufen.
       BESTELL_PASSWORD: ${BESTELL_PASSWORD:?BESTELL_PASSWORD in .env setzen}
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET in .env setzen}
+      # Sprachausgabe für Durchsagen (Piper). Ohne erreichbaren Piper sprechen die Geräte selbst.
+      PIPER_URL: http://piper:5000
     volumes:
       - ./data:/app/data
       - .:/app
       - /app/node_modules
+
+  # Erzeugt die Durchsagen als Audio (deutsche Stimmen sind im Image enthalten)
+  piper:
+    build:
+      context: ./piper
+    restart: always

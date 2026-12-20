@@ -7,6 +7,8 @@
   const STORAGE_KEY = "bs-device-id";
   const CAPTION_MS = 6000; // wie lange der gesprochene Text eingeblendet bleibt
 
+  const AudioCtor = window.AudioContext || window.webkitAudioContext || null;
+
   const synth = (() => {
     try {
       return "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function"
@@ -177,6 +179,65 @@
     }
   }
 
+  // ---- Audio abspielen (Piper-Datei, mit Verstärkung in dB) ----
+  let audioCtx = null;
+  let currentSource = null;
+
+  function getCtx() {
+    if (!AudioCtor) return null;
+    if (!audioCtx) audioCtx = new AudioCtor();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+
+  function stopAudio() {
+    try { if (currentSource) currentSource.stop(); } catch (_) { /* schon beendet */ }
+    currentSource = null;
+  }
+
+  // Spielt eine fertige Audiodatei; Lautstärke in dB (auch über 0 dB, mit Begrenzer gegen Übersteuern)
+  async function playArrayBuffer(arrayBuffer, volumeDb) {
+    const ctx = getCtx();
+    if (!ctx) throw new Error("Web Audio nicht verfügbar");
+    if (ctx.state !== "running") {
+      await new Promise((r) => setTimeout(r, 150)); // resume() braucht einen Moment
+      if (ctx.state !== "running") throw new Error("Audio gesperrt (Gerät nicht freigeschaltet)");
+    }
+    const decoded = await new Promise((resolve, reject) => ctx.decodeAudioData(arrayBuffer, resolve, reject));
+    stopAudio();
+    const db = Number.isFinite(Number(volumeDb)) ? Math.min(20, Math.max(-30, Number(volumeDb))) : 0;
+    const gain = ctx.createGain();
+    gain.gain.value = Math.pow(10, db / 20);
+    const source = ctx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(gain);
+    if (db > 0) {
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.1;
+      gain.connect(limiter);
+      limiter.connect(ctx.destination);
+    } else {
+      gain.connect(ctx.destination);
+    }
+    currentSource = source;
+    await new Promise((resolve) => {
+      source.onended = resolve;
+      source.start();
+      report(`spielt Piper-Audio (${decoded.duration.toFixed(1)} s, ${db > 0 ? "+" : ""}${db} dB)`);
+    });
+    if (currentSource === source) currentSource = null;
+  }
+
+  async function playAudioUrl(url, volumeDb) {
+    const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) throw new Error(`Audio holen: HTTP ${res.status}`);
+    await playArrayBuffer(await res.arrayBuffer(), volumeDb);
+  }
+
   // ---- Einblendungen ----
   function getBanner() {
     let el = document.getElementById("announce-banner");
@@ -194,7 +255,7 @@
 
   function updateBanner() {
     try {
-      const show = active && !!synth && !audioReady && (kind === "ipad" || debug);
+      const show = active && (!!synth || !!AudioCtor) && !audioReady && (kind === "ipad" || debug);
       const el = show ? getBanner() : document.getElementById("announce-banner");
       if (el) el.classList.toggle("hidden", !show);
     } catch (_) { /* nichts */ }
@@ -229,16 +290,28 @@
 
   function unlockAudio(ev) {
     try {
-      if (audioReady || !synth) return;
+      if (audioReady || (!synth && !AudioCtor)) return;
       // Ein Finger-pointerdown zählt in Safari nicht als Nutzergeste – touchend/pointerup schon
       if (ev && ev.type === "pointerdown" && ev.pointerType && ev.pointerType !== "mouse") return;
-      const utter = new SpeechSynthesisUtterance(" ");
-      utter.volume = 0;
-      utter.lang = "de-DE";
-      if (synth.paused) synth.resume();
-      synth.speak(utter);
+      if (synth) {
+        const utter = new SpeechSynthesisUtterance(" ");
+        utter.volume = 0;
+        utter.lang = "de-DE";
+        if (synth.paused) synth.resume();
+        synth.speak(utter);
+      }
+      // Web Audio entsperren (stille Datei abspielen), damit Piper-Audio später ohne Berührung läuft
+      const ctx = getCtx();
+      if (ctx) {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = ctx.createBuffer(1, 1, 22050);
+          src.connect(ctx.destination);
+          src.start(0);
+        } catch (_) { /* nichts */ }
+      }
       audioReady = true;
-      report("Sprachausgabe freigeschaltet – " + describeVoices());
+      report("Audio freigeschaltet – " + describeVoices() + (ctx ? `, Web Audio: ${ctx.state}` : ", kein Web Audio"));
       UNLOCK_EVENTS.forEach((type) => document.removeEventListener(type, unlockAudio, true));
       updateBanner();
       if (socket && socket.connected) socket.emit("device:audio-ready", { audioReady: true });
@@ -267,7 +340,15 @@
     socket.on("connect", hello); // auch nach jedem Reconnect
     socket.on("announce:play", (data) => {
       if (!data || !data.text) return;
-      speak(data.text, data.rate, data.volumeDb);
+      if (!data.audioUrl) {
+        speak(data.text, data.rate, data.volumeDb);
+        return;
+      }
+      showCaption(data.text);
+      playAudioUrl(data.audioUrl, data.volumeDb).catch((err) => {
+        report(`Piper-Audio fehlgeschlagen (${err && err.message ? err.message : err}) – spreche mit der Browser-Stimme`);
+        speak(data.text, data.rate, data.volumeDb);
+      });
     });
     socket.on("devices:update", (list) => {
       lastDevices = Array.isArray(list) ? list : [];
@@ -275,7 +356,7 @@
         window.dispatchEvent(new CustomEvent("bs:devices", { detail: lastDevices }));
       } catch (_) { /* nichts */ }
     });
-    if (synth) {
+    if (synth || AudioCtor) {
       UNLOCK_EVENTS.forEach((type) => document.addEventListener(type, unlockAudio, true));
     }
     updateBanner();
@@ -293,6 +374,9 @@
       updateBanner();
     },
     speak,
+    playArrayBuffer,
+    playAudioUrl,
+    stopAudio,
     voiceInfo,
     describeVoices,
     getDevices: () => lastDevices.slice()

@@ -41,7 +41,8 @@ function showSaved(text) {
     announceCountdown: "10",
     announceText: "{name}, deine Bestellung {id} ist fertig.",
     announceRate: "1",
-    announceVolumeDb: "0"
+    announceVolumeDb: "0",
+    announceVoice: "de_DE-thorsten-medium"
   };
   const SAMPLE = { name: "Max", id: "123", produkt: "2 Brezel und Pizza Salami" };
   const PLACEHOLDERS = ["{name}", "{id}", "{produkt}"];
@@ -111,6 +112,12 @@ function showSaved(text) {
     </div>
 
     <div class="sound-field">
+      <label for="sound-voice">Stimme (Piper)</label>
+      <select id="sound-voice"></select>
+      <p id="sound-engine" class="hint"></p>
+    </div>
+
+    <div class="sound-field">
       <label for="sound-rate">Sprechtempo</label>
       <div class="sound-rate">
         <input type="range" id="sound-rate" min="0.7" max="1.3" step="0.05" />
@@ -124,7 +131,7 @@ function showSaved(text) {
         <input type="range" id="sound-volume" min="-30" max="20" step="1" />
         <output id="sound-volume-value" for="sound-volume"></output>
       </div>
-      <p id="sound-volume-hint" class="hint sound-warning sound-hidden">Über 0 dB: Die Sprachausgabe des Browsers spielt höchstens mit 100 % der iPad-Lautstärke. Lauter geht nur über die Lautstärke am iPad bzw. an der Anlage oder mit einer Server-Stimme (Piper).</p>
+      <p id="sound-volume-hint" class="hint sound-warning sound-hidden">Über 0 dB: Piper ist gerade nicht erreichbar. Die Browser-Stimme spielt höchstens mit 100 % der iPad-Lautstärke, lauter geht dann nur über das iPad bzw. die Anlage.</p>
     </div>
 
     <div class="sound-actions">
@@ -162,6 +169,8 @@ function showSaved(text) {
     volume: root.querySelector("#sound-volume"),
     volumeValue: root.querySelector("#sound-volume-value"),
     volumeHint: root.querySelector("#sound-volume-hint"),
+    voice: root.querySelector("#sound-voice"),
+    engine: root.querySelector("#sound-engine"),
     test: root.querySelector("#sound-test"),
     local: root.querySelector("#sound-local"),
     result: root.querySelector("#sound-result"),
@@ -224,8 +233,44 @@ function showSaved(text) {
   function renderVolume() {
     const db = clampVolume(els.volume.value);
     els.volumeValue.textContent = `${db > 0 ? "+" : ""}${db} dB${db <= 0 ? ` (${Math.round(Math.pow(10, db / 20) * 100)} %)` : ""}`;
-    els.volumeHint.classList.toggle("sound-hidden", db <= 0);
+    // Über 0 dB nur mit Piper möglich; sonst Hinweis
+    els.volumeHint.classList.toggle("sound-hidden", db <= 0 || engineOk);
   }
+
+  // ---- Piper: Zustand und Stimmen ----
+  let engineOk = false;
+  let savedVoice = DEFAULTS.announceVoice;
+
+  async function loadEngine() {
+    try {
+      const res = await fetch("/api/announce/engine", { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const st = await res.json();
+      engineOk = !!st.ok;
+      const voices = st.voices && st.voices.length ? st.voices : [savedVoice];
+      els.voice.innerHTML = "";
+      voices.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = v.replace(/^de_DE-/, "");
+        els.voice.appendChild(opt);
+      });
+      els.voice.value = voices.includes(savedVoice) ? savedVoice : st.defaultVoice;
+      els.voice.disabled = !st.ok;
+      if (!st.configured) els.engine.textContent = "Piper ist nicht eingerichtet (PIPER_URL fehlt). Die Geräte sprechen mit der Browser-Stimme.";
+      else if (st.ok) els.engine.textContent = `Piper läuft${st.lastMs ? ` (letzte Erzeugung ${st.lastMs} ms)` : ""}. Die Durchsage kommt als Audiodatei auf das iPad.`;
+      else els.engine.textContent = `Piper ist nicht erreichbar${st.error ? " (" + st.error + ")" : ""}. Die Geräte sprechen mit der Browser-Stimme.`;
+    } catch (_) {
+      engineOk = false;
+      els.engine.textContent = "Piper-Status nicht lesbar.";
+    }
+    renderVolume();
+  }
+
+  els.voice.addEventListener("change", () => {
+    savedVoice = els.voice.value;
+    saveSetting("announceVoice", savedVoice);
+  });
 
   // ---- Werte laden ----
   async function loadSettings() {
@@ -240,6 +285,7 @@ function showSaved(text) {
     els.text.value = get("announceText");
     els.rate.value = String(clampRate(get("announceRate")));
     els.volume.value = String(clampVolume(get("announceVolumeDb")));
+    savedVoice = get("announceVoice");
     renderPreview();
     renderRate();
     renderVolume();
@@ -361,8 +407,24 @@ function showSaved(text) {
   });
 
   // ---- Auf diesem Gerät anhören ----
-  els.local.addEventListener("click", () => {
+  els.local.addEventListener("click", async () => {
     const api = window.bsAnnounce;
+    if (engineOk && api && typeof api.playArrayBuffer === "function") {
+      setResult("Erzeuge Vorschau mit Piper …");
+      try {
+        const res = await fetch("/api/announce/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: previewText(), voice: els.voice.value, rate: clampRate(els.rate.value) })
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || "HTTP " + res.status);
+        setResult("Spiele Vorschau auf diesem Gerät ab (Piper) …", "ok");
+        await api.playArrayBuffer(await res.arrayBuffer(), clampVolume(els.volume.value));
+        return;
+      } catch (err) {
+        setResult(`Piper-Vorschau fehlgeschlagen: ${err.message}. Versuche die Browser-Stimme …`, "error");
+      }
+    }
     const ok = api && typeof api.speak === "function" && api.speak(previewText(), clampRate(els.rate.value), clampVolume(els.volume.value));
     const voices = api && typeof api.voiceInfo === "function" ? api.voiceInfo() : null;
     if (ok && voices && voices.total === 0) {
@@ -500,4 +562,5 @@ function showSaved(text) {
   });
   loadDebug();
   loadDevices();
+  loadEngine();
 })();

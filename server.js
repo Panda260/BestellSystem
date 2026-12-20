@@ -8,6 +8,7 @@ const QRCode = require("qrcode");
 const { Server } = require("socket.io");
 const db = require("./database");
 const { createBringSync } = require("./bring");
+const { createPiper } = require("./piper");
 const { log: logLine, summarizeItems } = require("./logger");
 const { createAnnouncer } = require("./announcer");
 
@@ -55,7 +56,9 @@ app.use(sessionMiddleware);
 io.engine.use(sessionMiddleware);
 
 // Durchsagen: Countdown nach „Fertig“, Ausgabe über das iPad (siehe announcer.js)
+const piper = createPiper();
 const announcer = createAnnouncer({
+  tts: piper,
   io,
   db,
   getOrder: (id) => orders.get(id),
@@ -1321,6 +1324,40 @@ app.post("/api/orders/:id/items/:index/announce", async (req, res) => {
   } catch (err) {
     console.error("Durchsage fehlgeschlagen:", err);
     res.status(500).json({ message: "Durchsage fehlgeschlagen" });
+  }
+});
+
+// Erzeugte Durchsage als Audio (WAV) für die Geräte
+app.get("/api/announce/audio/:id", (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const buffer = announcer.getAudio(req.params.id);
+  if (!buffer) return res.status(404).json({ message: "Audio abgelaufen" });
+  res.set({ "Content-Type": "audio/wav", "Cache-Control": "no-store", "Content-Length": buffer.length });
+  res.send(buffer);
+});
+
+// Zustand von Piper und verfügbare Stimmen (Einstellungen)
+app.get("/api/announce/engine", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  try {
+    res.json(await piper.status());
+  } catch (err) {
+    res.status(500).json({ message: "Status nicht lesbar" });
+  }
+});
+
+// Vorschau für „Auf diesem Gerät anhören“: Text → WAV mit der gewählten Stimme
+app.post("/api/announce/preview", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 300) : "";
+  if (!text) return res.status(400).json({ message: "Kein Text" });
+  const voice = /^[\w.-]{1,80}$/.test(String(req.body?.voice ?? "")) ? String(req.body.voice) : undefined;
+  try {
+    const out = await piper.synth(text, { voice, rate: Number(req.body?.rate) || 1 });
+    res.set({ "Content-Type": "audio/wav", "Cache-Control": "no-store", "Content-Length": out.buffer.length });
+    res.send(out.buffer);
+  } catch (err) {
+    res.status(503).json({ message: `Piper nicht verfügbar: ${err.message}` });
   }
 });
 
