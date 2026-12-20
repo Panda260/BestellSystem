@@ -134,7 +134,7 @@ function renderOrders(orders) {
           <div class="order-card-actions">
             ${countdownHtml}
             ${speakerHtml}
-            ${soundEnabled ? `<button class="qr-small-btn" onclick="showQR('${order.id}')" aria-label="QR-Code">QR</button>` : ""}
+            ${showQr ? `<button class="qr-small-btn" onclick="showQR('${order.id}')" aria-label="QR-Code">QR</button>` : ""}
           </div>
         </div>
 
@@ -187,17 +187,21 @@ window.pickupItem = async (orderId, index) => {
 };
 
 // ---- Durchsagen (Countdown, 🔊-Knopf, Rückmeldung) ----
-// Durchsagen aus (Einstellungen): dann sind 🔊 und QR-Knopf ausgeblendet
+// Schalter aus den Einstellungen: "Durchsagen aktiv" blendet 🔊 aus,
+// "QR-Code nach Bestellung anzeigen" blendet den QR-Knopf aus (unabhängig voneinander)
 let soundEnabled = true;
+let showQr = true;
 
 async function loadSoundEnabled() {
   try {
     const res = await fetch("/api/tv-settings", { cache: "no-store" });
     if (!res.ok) return;
     const settings = await res.json();
-    const next = String(settings.soundEnabled ?? "1") !== "0";
-    if (next !== soundEnabled) {
-      soundEnabled = next;
+    const nextSound = String(settings.soundEnabled ?? "1") !== "0";
+    const nextQr = String(settings.orderShowQr ?? "1") !== "0";
+    if (nextSound !== soundEnabled || nextQr !== showQr) {
+      soundEnabled = nextSound;
+      showQr = nextQr;
       renderOrders(allOrders);
     }
   } catch (_) { /* Zustand bleibt */ }
