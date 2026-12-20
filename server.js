@@ -1311,6 +1311,12 @@ app.get("/bring", (req, res) => {
       </section>
       <section class="card hidden" id="bring-list-card">
         <h2>Einkaufsliste</h2>
+        <form id="bring-add-form" class="bring-add-form">
+          <input id="bring-add-name" type="text" maxlength="100" placeholder="Artikel, z. B. Milch" required aria-label="Artikel" />
+          <input id="bring-add-spec" type="text" maxlength="100" placeholder="Menge/Notiz (optional)" aria-label="Menge oder Notiz" />
+          <button type="submit" id="bring-add-btn">Hinzufügen</button>
+        </form>
+        <p id="bring-item-error" class="bring-status error hidden"></p>
         <div id="bring-purchase" class="bring-purchase"></div>
       </section>
       <section class="card">
@@ -1337,6 +1343,8 @@ async function bringPayload() {
       need: bring.needOf(p),
       listed: p.bring_listed_qty || 0
     }));
+  // Einträge, die das System selbst für den Vorrat auf die Liste geschrieben hat
+  const managedNames = new Set(products.filter((p) => p.bring_listed_name && p.bring_listed_qty > 0).map((p) => p.bring_listed_name));
   const s = bring.state;
   return {
     configured: s.configured,
@@ -1346,7 +1354,7 @@ async function bringPayload() {
     lastError: s.lastError,
     listUuid: s.listUuid,
     lists: s.lists,
-    purchase: s.purchase.map((i) => ({ name: i.itemId, spec: i.specification || "" })),
+    purchase: s.purchase.map((i) => ({ name: i.itemId, spec: i.specification || "", managed: managedNames.has(i.itemId) })),
     stock
   };
 }
@@ -1412,6 +1420,25 @@ app.post("/api/bring/disconnect", async (req, res) => {
     res.json(await bringPayload());
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Einkaufsliste von Hand bearbeiten: add | complete (abhaken) | remove
+app.post("/api/bring/items/:action", async (req, res) => {
+  if (!req.session?.isAuthenticated) return res.status(401).send();
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const spec = typeof req.body?.spec === "string" ? req.body.spec.trim() : "";
+  if (!name || name.length > 100 || spec.length > 100) {
+    return res.status(400).json({ error: "Artikelname fehlt oder ist zu lang (max. 100 Zeichen)." });
+  }
+  try {
+    await bring.changeItem(req.params.action, name, spec);
+    res.json(await bringPayload());
+  } catch (err) {
+    const status = [400, 404].includes(err.status) ? err.status : 502;
+    const message = err.name === "TimeoutError" ? "Bring antwortet nicht (Zeitüberschreitung)."
+      : err.status ? err.message : "Bring nicht erreichbar (Netzwerkfehler).";
+    res.status(status).json({ error: message });
   }
 });
 

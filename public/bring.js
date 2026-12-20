@@ -74,9 +74,48 @@ function renderPurchase(data) {
     els.purchase.innerHTML = `<p class="hint">${data.lastSync ? "Die Liste ist leer." : "Lade…"}</p>`;
     return;
   }
+  lastPurchase = data.purchase;
+  // Vorrat-Einträge kann man nur abhaken: Entfernen würde sie beim nächsten Abgleich
+  // wieder eintragen, solange der Vorrat fehlt.
   els.purchase.innerHTML = `<ul class="bring-items">${data.purchase
-    .map((i) => `<li><span class="bring-item-name">${esc(i.name)}</span>${i.spec ? `<span class="bring-item-spec">${esc(i.spec)}</span>` : ""}</li>`)
+    .map((i, idx) => `
+      <li class="${i.managed ? "managed" : ""}">
+        <div class="bring-item-text">
+          <span class="bring-item-name">${esc(i.name)}</span>
+          ${i.spec ? `<span class="bring-item-spec">${esc(i.spec)}</span>` : ""}
+          ${i.managed ? `<span class="bring-item-tag">Vorrat</span>` : ""}
+        </div>
+        <div class="bring-item-actions">
+          <button type="button" class="bring-item-btn done" data-action="complete" data-index="${idx}" title="Gekauft (abhaken)" aria-label="${esc(i.name)} als gekauft abhaken">✓</button>
+          ${i.managed ? "" : `<button type="button" class="bring-item-btn remove" data-action="remove" data-index="${idx}" title="Von der Liste entfernen" aria-label="${esc(i.name)} entfernen">✕</button>`}
+        </div>
+      </li>`)
     .join("")}</ul>`;
+}
+
+let lastPurchase = [];
+
+function showItemError(message) {
+  const el = document.getElementById("bring-item-error");
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
+async function changeItem(action, name, spec = "") {
+  showItemError("");
+  const res = await fetch(`/api/bring/items/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, spec })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showItemError(data.error || "Änderung fehlgeschlagen.");
+    load();
+    return false;
+  }
+  render(data);
+  return true;
 }
 
 function renderStock(data) {
@@ -231,6 +270,35 @@ els.disconnectBtn.addEventListener("click", async () => {
     if (res.ok) render(await res.json());
   } finally {
     els.disconnectBtn.disabled = false;
+  }
+});
+
+els.purchase.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const item = lastPurchase[Number(btn.dataset.index)];
+  if (!item) return;
+  if (btn.dataset.action === "remove" && !confirm(`„${item.name}“ von der Bring-Liste entfernen?`)) return;
+  btn.closest("li").classList.add("busy");
+  els.purchase.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  await changeItem(btn.dataset.action, item.name);
+});
+
+document.getElementById("bring-add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nameInput = document.getElementById("bring-add-name");
+  const specInput = document.getElementById("bring-add-spec");
+  const btn = document.getElementById("bring-add-btn");
+  const name = nameInput.value.trim();
+  if (!name) return;
+  btn.disabled = true;
+  try {
+    if (await changeItem("add", name, specInput.value.trim())) {
+      e.target.reset();
+      nameInput.focus();
+    }
+  } finally {
+    btn.disabled = false;
   }
 });
 
