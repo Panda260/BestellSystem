@@ -19,13 +19,13 @@ function cleanString(value, max) {
 }
 
 // Gleiche Namen zusammenzählen: ["Brezel","Brezel","Pizza Salami"] → "2 Brezel und Pizza Salami"
-function formatProducts(names) {
+function formatProducts(names, withCount = true) {
   const counts = new Map();
   (names || []).forEach((n) => {
     const name = String(n ?? "").trim();
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   });
-  const parts = Array.from(counts, ([name, count]) => (count > 1 ? `${count} ${name}` : name));
+  const parts = Array.from(counts, ([name, count]) => (withCount && count > 1 ? `${count} ${name}` : name));
   if (parts.length <= 1) return parts[0] || "";
   return `${parts.slice(0, -1).join(", ")} und ${parts[parts.length - 1]}`;
 }
@@ -37,18 +37,19 @@ function joinList(items) {
   return `${parts.slice(0, -1).join(", ")} und ${parts[parts.length - 1]}`;
 }
 
-// Platzhalter {name}, {id}/{bestellung}, {produkt}/{produkte} – Groß/Klein egal
+// Platzhalter {name}, {id}/{bestellung}, {produkt}/{produkte} (mit Anzahl), {produktname} (ohne Anzahl) – Groß/Klein egal
 function renderTemplate(template, { name, id, products }) {
   const values = {
     name: String(name ?? "").trim(),
     id: String(id ?? "").trim(),
-    produkt: formatProducts(products)
+    produkt: formatProducts(products),
+    produktname: formatProducts(products, false)
   };
   values.bestellung = values.id;
   values.produkte = values.produkt;
   const tpl = typeof template === "string" && template.trim() ? template : DEFAULTS.announceText;
   return tpl
-    .replace(/\{\s*(name|id|bestellung|produkte?)\s*\}/gi, (_, key) => values[key.toLowerCase()])
+    .replace(/\{\s*(name|id|bestellung|produktname|produkte?)\s*\}/gi, (_, key) => values[key.toLowerCase()])
     .replace(/\s+/g, " ")
     .replace(/\s+([,.!?;:])/g, "$1")
     .replace(/^[\s,.;:]+/, "")

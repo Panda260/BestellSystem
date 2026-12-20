@@ -44,8 +44,8 @@ function showSaved(text) {
     announceVolumeDb: "0",
     announceVoice: "de_DE-thorsten-medium"
   };
-  const SAMPLE = { name: "Max", id: "123", produkt: "2 Brezel und Pizza Salami" };
-  const PLACEHOLDERS = ["{name}", "{id}", "{produkt}"];
+  const SAMPLE = { name: "Max", id: "123", produkt: "2 Brezel und Pizza Salami", produktname: "Brezel und Pizza Salami" };
+  const PLACEHOLDERS = ["{name}", "{id}", "{produkt}", "{produktname}"];
 
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -53,10 +53,11 @@ function showSaved(text) {
 
   // Wie auf dem Server: {name}, {id}/{bestellung}, {produkt}/{produkte}, Groß/Klein egal
   function fillTemplate(template, data) {
-    return String(template || "").replace(/\{(name|id|bestellung|produkte?)\}/gi, (_, key) => {
+    return String(template || "").replace(/\{(name|id|bestellung|produktname|produkte?)\}/gi, (_, key) => {
       const k = key.toLowerCase();
       if (k === "name") return data.name;
       if (k === "id" || k === "bestellung") return data.id;
+      if (k === "produktname") return data.produktname;
       return data.produkt;
     });
   }
@@ -108,7 +109,7 @@ function showSaved(text) {
       <p id="sound-text-warning" class="hint sound-warning sound-hidden">Der Ansagetext darf nicht leer sein – leere Vorlage wird nicht gespeichert.</p>
       <p class="sound-preview-label">Vorschau (Beispiel: Max, Bestellung 123, 2 Brezel und Pizza Salami)</p>
       <div id="sound-preview" class="sound-preview"></div>
-      <p class="hint">{name} = Kundenname, {id} = Bestellnummer, {produkt} = fertige Artikel.</p>
+      <p class="hint">{name} = Kundenname, {id} = Bestellnummer, {produkt} = fertige Artikel mit Anzahl („2 Brezel“), {produktname} = ohne Anzahl („Brezel“).</p>
     </div>
 
     <div class="sound-field">
