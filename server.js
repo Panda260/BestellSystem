@@ -90,11 +90,11 @@ function renderPage({ title, body, scripts = [], back = null, actions = "", cent
 const SETTINGS_GEAR = `<button type="button" class="icon-btn" id="settings-btn" aria-label="Menü"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
 <div id="settings-menu" class="settings-menu hidden">
   <a href="/admin">Produkte</a>
+  <a href="/verlauf">Verlauf</a>
   <a href="/statistik">Statistik</a>
   <a href="/namen">Namen</a>
   <a href="/bring">Bring</a>
   <a href="/tv-einstellungen">TV-Einstellungen</a>
-  <a href="/verlauf">Verlauf</a>
   <a href="/einstellungen">Einstellungen</a>
 </div>`;
 
