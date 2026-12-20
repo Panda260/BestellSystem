@@ -12,7 +12,7 @@ Ein kleines Web-Bestellsystem mit Live-Updates für Kasse, Küche und Kunden.
 
 ## TV-Ansicht: Entwürfe
 
-Fünf Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details in [docs/tv-designs](docs/tv-designs/).
+Zehn Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details in [docs/tv-designs](docs/tv-designs/).
 
 **1 · Drei Spalten**
 ![Drei Spalten](docs/tv-designs/1-drei-spalten.png)
@@ -28,6 +28,21 @@ Fünf Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details
 
 **5 · Fortschrittsbalken**
 ![Fortschrittsbalken](docs/tv-designs/5-fortschrittsbalken.png)
+
+**6 · Terminal**
+![Terminal](docs/tv-designs/6-terminal.png)
+
+**7 · Neon**
+![Neon](docs/tv-designs/7-neon.png)
+
+**8 · Kreidetafel**
+![Kreidetafel](docs/tv-designs/8-kreidetafel.png)
+
+**9 · Aufruf**
+![Aufruf](docs/tv-designs/9-aufruf.png)
+
+**10 · Bento**
+![Bento](docs/tv-designs/10-bento.png)
 
 ## Lokaler Start
 
