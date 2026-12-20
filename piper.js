@@ -11,6 +11,7 @@ const CACHE_MAX = 40;
 function createPiper({ url = process.env.PIPER_URL, defaultVoice = DEFAULT_VOICE } = {}) {
   const base = url ? String(url).replace(/\/+$/, "") : "";
   const cache = new Map(); // key → Buffer (LRU)
+  const inflight = new Map(); // key → Promise (gleiche Anfrage nicht doppelt erzeugen)
   const state = { ok: null, error: null, lastMs: null, failedAt: 0 };
   let voicesCache = { at: 0, list: [] };
 
@@ -52,6 +53,14 @@ function createPiper({ url = process.env.PIPER_URL, defaultVoice = DEFAULT_VOICE
       cache.set(key, hit);
       return { buffer: hit, ms: 0, cached: true, voice: v };
     }
+    const pendingSynth = inflight.get(key);
+    if (pendingSynth) return pendingSynth;
+    const job = generate(key, msg, v, ls).finally(() => inflight.delete(key));
+    inflight.set(key, job);
+    return job;
+  }
+
+  async function generate(key, msg, v, ls) {
     const started = Date.now();
     let res;
     try {

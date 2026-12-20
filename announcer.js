@@ -387,6 +387,29 @@ function createAnnouncer({ io, db, getOrder, listOrders, tts }) {
   }
 
   // Eine Durchsage für mehrere Bestellungen derselben Person
+  // Vorwärmen: Audio schon während des Countdowns erzeugen, damit es bei 0 sofort da ist.
+  // Der Text muss exakt dem entsprechen, den fire() später baut (gleicher Zwischenspeicher-Schlüssel).
+  async function prewarm(groupKey) {
+    try {
+      if (!tts || !tts.configured) return;
+      const entry = pending.get(groupKey);
+      if (!entry) return;
+      const parts = collectGroup(entry);
+      if (!parts.length) return;
+      const settings = await loadSettings();
+      const first = parts[0].order;
+      const text = renderTemplate(settings.text, {
+        name: first.customerName,
+        id: joinList(parts.map((p) => String(p.order.id))),
+        products: parts.flatMap((p) => p.products)
+      });
+      const out = await tts.synth(text, { voice: settings.voice, rate: settings.rate });
+      if (!out.cached) logLine("Piper", `vorab erzeugt: „${text}“ (${out.ms} ms, ${settings.voice})`);
+    } catch (err) {
+      // Nur Vorwärmen – bei der Durchsage selbst wird es erneut versucht
+    }
+  }
+
   function playForGroup(parts, sessionId) {
     if (!parts.length) return null;
     const first = parts[0].order;
@@ -450,6 +473,7 @@ function createAnnouncer({ io, db, getOrder, listOrders, tts }) {
         // Countdown dieser Person läuft schon: Artikel dazunehmen, nicht verlängern
         if (!existing.orders.has(orderId)) existing.orders.set(orderId, new Set());
         existing.orders.get(orderId).add(index);
+        prewarm(key); // Text hat sich geändert
         if (sessionId) existing.sessionId = sessionId;
         logLine("Countdown", `${groupLabel(key)}: #${orderId} ${item.name} kommt dazu (noch ${Math.max(0, Math.round((existing.endsAt - Date.now()) / 1000))} s)`);
         emitState();
@@ -468,6 +492,7 @@ function createAnnouncer({ io, db, getOrder, listOrders, tts }) {
         return;
       }
       schedule(key, entry);
+      prewarm(key);
       emitState();
     } catch (err) {
       log("Countdown konnte nicht gestartet werden.", err);
