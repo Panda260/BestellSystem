@@ -1227,7 +1227,7 @@ input:checked + .slider:before { transform: translateX(20px); }
 .bring-items li { display: flex; flex-direction: column; padding: 12px 14px; border-radius: var(--radius-sm); background: #e8f5f0; border: 1px solid #c5e6da; }
 .bring-item-name { font-weight: 700; }
 .bring-item-spec { color: var(--text-muted); font-size: 0.9rem; }
-.bring-stock-table input.bring-current { width: 80px; }
+.bring-stock-table input.bring-current { width: 110px; padding: 10px 12px; margin: 0; font-size: 1.1rem; text-align: center; }
 .bring-stock-table tr.needs-restock .bring-need { color: var(--danger-hover); font-weight: 800; }
 .bring-stock-table tr.inactive { opacity: 0.6; }
 .bring-alias { display: block; margin-top: 2px; font-size: 0.85rem; }
