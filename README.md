@@ -10,6 +10,25 @@ Ein kleines Web-Bestellsystem mit Live-Updates für Kasse, Küche und Kunden.
 - Kundenstatus unter `/<bestellid>` (QR-Code wird nach dem Anlegen erzeugt).
 - Live-Updates via WebSocket (Socket.IO).
 
+## TV-Ansicht: Entwürfe
+
+Fünf Vorschläge für eine neue `/tv`-Ansicht (Namen sind Platzhalter). Details in [docs/tv-designs](docs/tv-designs/).
+
+**1 · Drei Spalten**
+![Drei Spalten](docs/tv-designs/1-drei-spalten.png)
+
+**2 · Abfahrtstafel**
+![Abfahrtstafel](docs/tv-designs/2-abfahrtstafel.png)
+
+**3 · Ruhig & hell**
+![Ruhig & hell](docs/tv-designs/3-ruhig-hell.png)
+
+**4 · Pizzeria**
+![Pizzeria](docs/tv-designs/4-pizzeria.png)
+
+**5 · Fortschrittsbalken**
+![Fortschrittsbalken](docs/tv-designs/5-fortschrittsbalken.png)
+
 ## Lokaler Start
 
 Benötigt eine unterstützte Node.js-LTS-Version (24.x, mindestens 24.22.1).
