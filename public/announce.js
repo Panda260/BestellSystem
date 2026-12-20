@@ -79,6 +79,28 @@
   let socket = null;
   let lastDevices = [];
 
+  // Meldung ins Server-Log (docker logs) und in die Browser-Konsole
+  function report(message) {
+    try {
+      console.info("[Durchsage] " + message);
+      if (socket && socket.connected) socket.emit("device:log", { message: String(message).slice(0, 300) });
+    } catch (_) { /* nichts */ }
+  }
+
+  function voiceInfo() {
+    let all = [];
+    try { all = synth ? synth.getVoices() || [] : []; } catch (_) { all = []; }
+    const german = all.filter((v) => /^de([-_]|$)/i.test(v.lang || ""));
+    return { total: all.length, german: german.length, chosen: voice ? `${voice.name} (${voice.lang})` : null };
+  }
+
+  function describeVoices() {
+    if (!synth) return "Browser hat keine Sprachausgabe (speechSynthesis fehlt)";
+    const v = voiceInfo();
+    if (!v.total) return "keine Stimmen installiert – der Browser bleibt stumm (Linux: Paket speech-dispatcher + espeak-ng fehlt)";
+    return `${v.total} Stimmen, davon ${v.german} deutsch, genutzt: ${v.chosen || "Standardstimme"}`;
+  }
+
   // ---- Deutsche Stimme ----
   let voice = null;
 
@@ -130,6 +152,16 @@
       utter.volume = dbToVolume(volumeDb);
       if (!voice) voice = pickVoice();
       if (voice) utter.voice = voice;
+      const info = voiceInfo();
+      if (!info.total) report("Durchsage empfangen, aber " + describeVoices());
+      let started = false;
+      utter.onstart = () => { started = true; report(`spricht: „${msg}“ (Lautstärke ${Math.round(utter.volume * 100)} %, ${info.chosen || "Standardstimme"})`); };
+      utter.onend = () => { if (started) report("Durchsage fertig gesprochen"); };
+      utter.onerror = (ev) => report(`Fehler der Sprachausgabe: ${ev && ev.error ? ev.error : "unbekannt"}${ev && ev.error === "not-allowed" ? " – Gerät nicht freigeschaltet, einmal tippen" : ""}`);
+      // Startet nichts innerhalb von 4 s, ist die Ausgabe vermutlich blockiert
+      setTimeout(() => {
+        if (!started) report(`Durchsage nach 4 s nicht gestartet (speaking=${synth.speaking}, pending=${synth.pending}, freigeschaltet=${audioReady}) – ${describeVoices()}`);
+      }, 4000);
       const go = () => {
         try {
           if (synth.paused) synth.resume(); // iOS bleibt sonst gelegentlich hängen
@@ -206,6 +238,7 @@
       if (synth.paused) synth.resume();
       synth.speak(utter);
       audioReady = true;
+      report("Sprachausgabe freigeschaltet – " + describeVoices());
       UNLOCK_EVENTS.forEach((type) => document.removeEventListener(type, unlockAudio, true));
       updateBanner();
       if (socket && socket.connected) socket.emit("device:audio-ready", { audioReady: true });
@@ -223,6 +256,7 @@
         page: location.pathname,
         audioReady
       });
+      setTimeout(() => report(`Seite ${location.pathname} geöffnet – ${describeVoices()}`), 1500);
     } catch (_) { /* nichts */ }
   }
 
@@ -259,6 +293,8 @@
       updateBanner();
     },
     speak,
+    voiceInfo,
+    describeVoices,
     getDevices: () => lastDevices.slice()
   };
 

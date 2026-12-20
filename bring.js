@@ -13,6 +13,7 @@
 // Der Abgleich läuft immer im Hintergrund (scheduleSync). Eine Bestellung wartet
 // nie auf Bring: Fehler oder Zeitüberschreitungen landen nur im Status der Bring-Seite.
 
+const { log: logLine } = require("./logger");
 const crypto = require("crypto");
 const { encrypt, decrypt } = require("./secretbox");
 
@@ -223,6 +224,7 @@ function createBringSync({ db, onChange = () => {} }) {
       if (inPurchase.has(p.bring_listed_name)) continue;
       if (inRecently.has(p.bring_listed_name)) {
         await db.restockFromBring(p.id, p.bring_listed_qty);
+        logLine("Bring", `${p.bring_listed_name} abgehakt → Vorrat +${p.bring_listed_qty}`);
       } else {
         await db.setBringListed(p.id, null, 0);
       }
@@ -257,6 +259,9 @@ function createBringSync({ db, onChange = () => {} }) {
     if (stale()) return;
     await c.batchUpdate(listUuid, changes);
     if (stale()) return;
+    if (changes.length) {
+      logLine("Bring", `Liste aktualisiert: ${changes.map((ch) => (ch.operation === "REMOVE" ? `${ch.itemId} entfernt` : `${ch.itemId} ${ch.spec}`)).join(", ")}`);
+    }
 
     // 4) Merken, was jetzt auf der Liste steht (pro Produkt der eigene Anteil)
     for (const p of products) {
