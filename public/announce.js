@@ -205,7 +205,7 @@
     }
     const decoded = await new Promise((resolve, reject) => ctx.decodeAudioData(arrayBuffer, resolve, reject));
     stopAudio();
-    const db = Number.isFinite(Number(volumeDb)) ? Math.min(20, Math.max(-30, Number(volumeDb))) : 0;
+    const db = Number.isFinite(Number(volumeDb)) ? Math.min(30, Math.max(-30, Number(volumeDb))) : 0;
     const gain = ctx.createGain();
     gain.gain.value = Math.pow(10, db / 20);
     const source = ctx.createBufferSource();

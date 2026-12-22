@@ -1,8 +1,7 @@
 const socket = io();
 watchConnection(socket);
 // Nach einem Update nicht mitten in einer Eingabe neu laden
-window.appReloadBlocked = () =>
-  !!nameInput.value.trim() && !document.querySelector("#order-result .badge");
+window.appReloadBlocked = () => !!nameInput.value.trim();
 
 // Einstellung: QR-Code nach Bestellung automatisch anzeigen (Standard: ja)
 const showQrAfterOrder = document.getElementById("wizard")?.dataset.showQr !== "0";
@@ -203,30 +202,14 @@ submitOrderBtn.addEventListener("click", async () => {
 
   const data = await response.json();
   lastOrderData = data;
-  orderResult.innerHTML = `
-    <p><strong>Bestellung aufgenommen!</strong></p>
-    <p>Bestell-ID: <span class="badge">${data.id}</span></p>
-    <button class="show-qr-btn" onclick="showQRModal()">QR-Code anzeigen</button>
-    <button class="button secondary small" onclick="resetWizard()">Neue Bestellung</button>
-  `;
-  if (showQrAfterOrder) showQRModal();
+  orderResult.textContent = "";
+  if (showQrAfterOrder) {
+    showQRModal(); // Schließen führt zur Startseite
+  } else {
+    // replace: "Zurück" soll nicht wieder auf der abgeschickten Bestellung landen
+    window.location.replace("/");
+  }
 });
-
-window.resetWizard = () => {
-  menu.forEach((_, index) => {
-    quantities[index] = 0;
-    updateQtyDisplay(index);
-  });
-  updateTotal();
-  orderResult.innerHTML = "";
-  // back to name step
-  stepItems.classList.add("hidden");
-  stepName.classList.remove("hidden");
-  nameInput.value = "";
-  selectedName = "";
-  toItemsBtn.disabled = true;
-  nameInput.focus();
-};
 
 function showQRModal() {
   if (!lastOrderData) return;
@@ -247,7 +230,6 @@ function showQRModal() {
   document.body.appendChild(modal);
 }
 
-window.showQRModal = showQRModal;
 window.closeQRModal = () => {
   const modal = document.querySelector(".qr-modal");
   if (modal) modal.remove();

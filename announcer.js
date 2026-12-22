@@ -65,7 +65,7 @@ function parseSettings(raw = {}) {
     enabled: String(raw.soundEnabled ?? DEFAULTS.soundEnabled) !== "0",
     countdown: Number.isFinite(countdown) ? Math.min(120, Math.max(0, countdown)) : 10,
     rate: Number.isFinite(rate) ? Math.min(1.3, Math.max(0.7, rate)) : 1,
-    volumeDb: Number.isFinite(volumeDb) ? Math.min(20, Math.max(-30, Math.round(volumeDb))) : 0,
+    volumeDb: Number.isFinite(volumeDb) ? Math.min(30, Math.max(-30, Math.round(volumeDb))) : 0,
     voice: /^[\w.-]{1,80}$/.test(String(raw.announceVoice ?? "")) ? String(raw.announceVoice) : DEFAULTS.announceVoice,
     text
   };

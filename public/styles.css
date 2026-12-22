@@ -756,8 +756,6 @@ input:focus, select:focus, textarea:focus {
 .qr-modal img { height: 50vh; width: 50vh; max-width: 90vw; max-height: 60vh; object-fit: contain; margin: 16px 0; }
 .qr-modal h2 { margin: 0 0 8px; font-size: 1.8rem; font-weight: 800; }
 .qr { max-width: 240px; display: block; margin: 12px auto; }
-.show-qr-btn { margin-top: 12px; background: var(--success); }
-.show-qr-btn:hover { background: var(--success-hover); }
 
 /* ---------- Oven toggle ---------- */
 .oven-status {

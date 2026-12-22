@@ -129,7 +129,7 @@ function showSaved(text) {
     <div class="sound-field">
       <label for="sound-volume">Lautstärke (dB)</label>
       <div class="sound-rate">
-        <input type="range" id="sound-volume" min="-30" max="20" step="1" />
+        <input type="range" id="sound-volume" min="-30" max="30" step="1" />
         <output id="sound-volume-value" for="sound-volume"></output>
       </div>
       <p id="sound-volume-hint" class="hint sound-warning sound-hidden">Über 0 dB: Piper ist gerade nicht erreichbar. Die Browser-Stimme spielt höchstens mit 100 % der iPad-Lautstärke, lauter geht dann nur über das iPad bzw. die Anlage.</p>
@@ -228,7 +228,7 @@ function showSaved(text) {
   function clampVolume(value) {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return 0;
-    return Math.min(20, Math.max(-30, n));
+    return Math.min(30, Math.max(-30, n));
   }
 
   function renderVolume() {
